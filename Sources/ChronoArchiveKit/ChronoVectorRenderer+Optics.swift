@@ -11,7 +11,8 @@ extension ChronoVectorRenderer {
         _ g: ChronoNode.EffectGroupNode,
         isDark: Bool,
         previewTime: TimeInterval,
-        cg: CGContext
+        cg: CGContext,
+        registerHotspot: HotspotRegistration? = nil
     ) {
         let scale = renderScale
         let size = CGSize(width: max(1, g.width), height: max(1, g.height))
@@ -29,8 +30,15 @@ extension ChronoVectorRenderer {
         }
 
         guard var current = image({ layer in
+            // Children draw into an offscreen layer, so map their bounds back to this group's space.
+            let layerToGroup = layer.ctm.inverted()
+            let registerInGroup: HotspotRegistration? = registerHotspot.map { register in
+                { button, bounds in
+                    register(button, bounds.applying(layer.ctm.concatenating(layerToGroup)))
+                }
+            }
             for child in g.children {
-                drawNode(child, isDark: isDark, previewTime: previewTime, cg: layer)
+                drawNode(child, isDark: isDark, previewTime: previewTime, cg: layer, registerHotspot: registerInGroup)
             }
         }) else { return }
         let extent = current.extent

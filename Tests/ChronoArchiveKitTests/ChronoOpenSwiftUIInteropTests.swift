@@ -38,10 +38,13 @@ struct ChronoOpenSwiftUIInteropTests {
             frame: CGRect(x: 16, y: 114, width: 120, height: 30),
             identity: 101
         )
+        let states = DisplayListArchiveBuilder.encodeInteractivePressStatesItem(
+            normalItems: [linkHotspot], pressedItems: [linkHotspot], frame: rect, identity: 103
+        )
         let rootURL = DisplayListArchiveBuilder.encodeArchivableModifierItem(
             factoryID: "WidgetKit.WidgetURLModifier",
             bplistAttachmentIndex: urlPlistIdx,
-            childItems: [linkHotspot],
+            childItems: [states],
             frame: rect,
             identity: 102
         )
@@ -77,6 +80,7 @@ struct ChronoOpenSwiftUIInteropTests {
         #expect(stateASCII.contains("ChronoCompat.WidgetURLModifier"))
         #expect(!stateASCII.contains("\u{1E}SwiftUI.ArchivableLinkModifier"))
         #expect(!stateASCII.contains("WidgetKit.WidgetURLModifier"))
+        #expect(stateASCII.components(separatedBy: "OpenSwiftUI.ArchivableLinkModifier").count - 1 == 2)
     }
 
     #if CHRONOARCHIVEKIT_OPENSWIFTUI && canImport(OpenSwiftUI)
