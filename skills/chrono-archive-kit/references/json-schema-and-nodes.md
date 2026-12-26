@@ -199,9 +199,13 @@ Compiles to a coordinate-targeted `SwiftUI.ArchivableLinkModifier` hotspot (`Dis
   "background": "#10B981",
   "foreground": "#022C22",
   "borderColor": null,
-  "url": "myapp://mutate?id={{id}}&key=pomodoros&delta=1"
+  "url": "myapp://mutate?id={{id}}&key=pomodoros&delta=1",
+  "pressScale": 0.94,
+  "appIntent": "CompletePomodoroIntent"
 }
 ```
+- `pressScale` (optional): scale while the button is pressed. Values that are not positive, or equal to `1`, disable it.
+- `appIntent` (optional): type name of an intent the widget seeds with `ChronoIntentSeedButton`. It runs without opening the app. When no seeded intent matches, the button opens `url` instead, so always provide one.
 
 ### 3.10 `backdropGlass` (alias: `backdrop`)
 Compiles to a live `CABackdropLayer` (`DisplayList.Content` Tag `11`) refracting any static or animated layers placed earlier in `nodes`.
@@ -278,7 +282,7 @@ Supported node "type" values in entries[0].nodes:
 - "progressBar": {x, y, width, height, progress, stateKey?, maxValue?, trackColor, fillColor}
 - "ringGauge": {cx, cy, radius, lineWidth, progress, stateKey?, maxValue?, trackColor, strokeColor, valueText?, labelText?, textColor?}
 - "sparkline": {x, y, width, height, values, style ("bars"|"line"), color}
-- "linkButton": {x, y, width, height, cornerRadius, label, icon?, fontSize, background, foreground, url}
+- "linkButton": {x, y, width, height, cornerRadius, label, icon?, fontSize, background, foreground, url, pressScale?}
 - "backdropGlass": {x, y, width, height, cornerRadius, blurRadius, saturation, tint, borderColor?}
 - "effectGroup": {x, y, width, height, clipCornerRadius?, compositingGroup?, blurRadius?, variableBlur?: {radius, direction}, alphaThreshold?: {threshold, color}, rotation3D?: {angleDegrees, axisX, axisY, axisZ, perspective}, offsetAnimation?: {fromX, fromY, toX, toY, duration, easeInOut, autoreverses, repeatForever, delay}, scaleAnimation?: {fromScale, toScale, anchorX, anchorY, duration, easeInOut, autoreverses, repeatForever, delay}, rotationAnimation?: {fromDegrees, toDegrees, anchorX, anchorY, duration, easeInOut, autoreverses, repeatForever, delay}, opacityAnimation?: {fromOpacity, toOpacity, duration, easeInOut, autoreverses, repeatForever, delay}, children: [...]}
 IMPORTANT: Inside "effectGroup", every child's x/y or cx/cy MUST be local to (0,0) of that effectGroup, not the 338x158 canvas. Place animated background shapes BEFORE "backdropGlass", and place text/"linkButton" AFTER "backdropGlass".

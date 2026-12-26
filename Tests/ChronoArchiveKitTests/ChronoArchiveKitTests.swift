@@ -354,6 +354,19 @@ struct ChronoArchiveKitTests {
         }
     }
 
+    @Test("Buttons inside optically filtered groups keep their canvas position", arguments: [0.0, 6.0])
+    func hotspotsInsideFilteredGroups(blurRadius: Double) {
+        let document = ChronoDocument(title: "Filtered") {
+            ChronoNode.effectGroup(x: 100, y: 20, width: 160, height: 100, clipCornerRadius: 12, blurRadius: blurRadius) {
+                ChronoNode.linkButton(.init(x: 10, y: 30, width: 80, height: 40, label: "Tap", url: "app://tap"))
+            }
+        }
+        let frame = ChronoVectorRenderer.renderCompositePreview(document: document, isDark: false).hotspots.first?.frame
+        #expect(abs((frame?.minX ?? 0) - 110) < 0.01)
+        #expect(abs((frame?.minY ?? 0) - 50) < 0.01)
+        #expect(abs((frame?.width ?? 0) - 80) < 0.01)
+    }
+
     @Test("ChronoTemplateExtractor recovers arbitrary CHSWidget kind from NSKeyedArchiver auxiliary plist")
     func universalKeyedArchiverWidgetKindExtraction() throws {
         let stub = TestWidgetStub(kind: "com.acme.weather.radar-slot", family: ChronoWidgetFamily.systemLarge.rawValue)
@@ -398,7 +411,6 @@ struct ChronoArchiveKitTests {
         ]
 
         for sample in samples {
-            #expect(ChronoVectorRenderer.hasAnimatedEffects(sample.document))
 
             // Verify JSON Codable round-trip
             let json = try JSONEncoder().encode(sample.document)

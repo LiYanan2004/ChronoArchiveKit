@@ -98,6 +98,16 @@ Use a shared App Group container (e.g. `group.<team>.<app>`) so the host app wri
    - Preview the active `ChronoDocument` in SwiftUI with `ChronoPreviewView(document:family:onTapHotspot:)`.
    - Handle widget button taps (`ChronoNode.linkButton`) via `.onOpenURL { url in ... }` on the root SwiftUI scene. Build the button URL with `ChronoVariableAction(documentID:key:delta:).urlString(scheme:)`, decode it with `ChronoVariableAction(url:)`, and call `apply(to:)`. Then write the updated JSON back to the App Group file, and call `WidgetCenter.shared.reloadTimelines(ofKind: widgetKind)`.
 
+4. **Buttons that run without opening the app**: Declare an `AppIntent` in both targets, seed it from the shell widget, and set `appIntent` to its type name on the `linkButton`. The button falls back to its `url` when no seeded intent matches.
+
+   ```swift
+   makeChronoShellWidgetConfiguration(kind: widgetKind, displayName: "Dynamic Widget", description: "…") {
+       ChronoIntentSeedButton(intent: AddCupIntent())
+   }
+   ```
+
+   The intent runs in the extension process, so coordinate file access with the host app. See `Example/Sources/Shared/PublishedWidget.swift`.
+
 ### Workflow B: AI / LLM or Server-Generated Widget JSON
 
 When connecting an LLM (Gemini, Claude, OpenAI, local models) or backend template service to generate `ChronoDocument` JSON:

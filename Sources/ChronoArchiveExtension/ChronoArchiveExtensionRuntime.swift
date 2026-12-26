@@ -67,6 +67,9 @@ public enum ChronoArchiveExtensionRuntime {
                 document: document,
                 request: compileRequest
             )
+            if report.unmatchedAppIntentCount > 0 {
+                logger.warning("\(report.unmatchedAppIntentCount) button(s) in \(document.id, privacy: .public) name an App Intent the shell widget does not seed, so they open their URL instead.")
+            }
             return report.archiveData
         }
     }

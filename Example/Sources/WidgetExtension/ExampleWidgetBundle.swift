@@ -23,6 +23,8 @@ struct PublishedDocumentWidget: Widget {
             displayName: "Published Widget",
             description: "Shows the widget you last published from the app.",
             families: [.systemSmall, .systemMedium]
-        )
+        ) {
+            ChronoIntentSeedButton(intent: AddPushUpsIntent())
+        }
     }
 }
