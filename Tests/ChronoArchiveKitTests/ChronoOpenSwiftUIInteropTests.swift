@@ -50,7 +50,7 @@ struct ChronoOpenSwiftUIInteropTests {
         let stateIdx = writer.addAttachment(DisplayListArchiveBuilder.encodeState(size: rect.size, rootItems: [rootURL]))
         let metaBytes = try JSONEncoder().encode(ChronoArchiveMetadata(stateAttachments: [stateIdx]))
         _ = writer.addAttachment(metaBytes, deduplicate: false)
-        let archiveData = writer.finalize()
+        let archiveData = try writer.finalize()
 
         let originalReader = try ChronoArchiveReader(data: archiveData)
 

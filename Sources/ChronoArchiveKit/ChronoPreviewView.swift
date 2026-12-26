@@ -15,13 +15,16 @@ public struct ChronoPreviewView: View {
     @Environment(\.colorScheme) private var environmentColorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pressedHotspotIndex: Int?
+    @State private var renderer = PreviewFrameRenderer()
+    @State private var frame: PreviewFrameRenderer.Frame?
+    @State private var ticks: AsyncStream<TimeInterval>.Continuation?
 
     public init(
         document: ChronoDocument,
         family: ChronoWidgetFamily = .systemMedium,
         cornerRadius: CGFloat = 22,
         colorSchemeOverride: ColorScheme? = nil,
-        minimumAnimationInterval: TimeInterval = 1.0 / 24.0,
+        minimumAnimationInterval: TimeInterval? = nil,
         onTapHotspot: ((URL) -> Void)? = nil
     ) {
         self.document = document
@@ -29,6 +32,7 @@ public struct ChronoPreviewView: View {
         self.cornerRadius = cornerRadius
         self.colorSchemeOverride = colorSchemeOverride
         self.minimumAnimationInterval = minimumAnimationInterval
+            ?? 1.0 / max(24, ChronoVectorRenderer.preferredFrameRate(document))
         self.onTapHotspot = onTapHotspot
     }
 
@@ -62,20 +66,20 @@ public struct ChronoPreviewView: View {
 
     @ViewBuilder
     private func canvasBody(targetPt: CGSize, previewTime: TimeInterval) -> some View {
-        let rendered = ChronoVectorRenderer.renderCompositePreview(
+        let input = PreviewFrameRenderer.Input(
             document: document,
             canvasSize: targetPt,
             isDark: effectiveDark,
-            previewTime: previewTime,
             pressedHotspotIndex: reduceMotion ? nil : pressedHotspotIndex
         )
+        let rendered = frame?.input.document == document && frame?.input.canvasSize == targetPt ? frame : nil
 
         GeometryReader { geo in
             let sx = geo.size.width / max(1, targetPt.width)
             let sy = geo.size.height / max(1, targetPt.height)
 
             ZStack(alignment: .topLeading) {
-                if let cgImage = rendered.image {
+                if let cgImage = rendered?.image {
                     Image(decorative: cgImage, scale: ChronoVectorRenderer.renderScale)
                         .resizable()
                         .interpolation(.high)
@@ -84,7 +88,7 @@ public struct ChronoPreviewView: View {
                     Color.secondary.opacity(0.15)
                 }
 
-                if let onTapHotspot {
+                if let onTapHotspot, let rendered {
                     ForEach(Array(rendered.hotspots.enumerated()), id: \.offset) { index, hotspot in
                         Button {
                             onTapHotspot(hotspot.url)
@@ -103,6 +107,18 @@ public struct ChronoPreviewView: View {
                         .accessibilityLabel(hotspot.label)
                     }
                 }
+            }
+        }
+        .onChange(of: previewTime) { _, time in ticks?.yield(time) }
+        .task(id: input) {
+            // Drop obsolete ticks while a large image is decoding, keeping the current render alive.
+            let (times, continuation) = AsyncStream<TimeInterval>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            ticks = continuation
+            defer { continuation.finish() }
+            continuation.yield(previewTime)
+            for await time in times {
+                guard let next = await renderer.render(input, at: time), !Task.isCancelled else { return }
+                frame = next
             }
         }
     }
@@ -124,6 +140,16 @@ public struct ChronoPreviewView: View {
                     if pressedIndex == index { pressedIndex = nil }
                 }
         }
+    }
+}
+
+#Preview("Widget preview") {
+    let document = ChronoDocument(id: "preview", title: "Preview") {
+        ChronoNode.roundedRect(.init(x: 24, y: 24, width: 290, height: 110, cornerRadius: 16, fill: "#3879DC"))
+    }
+    VStack {
+        ChronoPreviewView(document: document, colorSchemeOverride: .light)
+        ChronoPreviewView(document: document, colorSchemeOverride: .dark)
     }
 }
 #endif

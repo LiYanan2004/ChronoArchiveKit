@@ -74,6 +74,7 @@ extension ChronoDocument {
         designWidth: Double = 338,
         designHeight: Double = 158,
         background: ChronoGradient? = nil,
+        hasTransparentBackground: Bool? = nil,
         variables: [String: Int] = [:],
         @ChronoNodeBuilder content: () -> [ChronoNode]
     ) {
@@ -86,6 +87,7 @@ extension ChronoDocument {
             designWidth: designWidth,
             designHeight: designHeight,
             background: background,
+            hasTransparentBackground: hasTransparentBackground,
             variables: variables,
             entries: [ChronoTimelineEntry(nodes: content())]
         )
@@ -101,6 +103,7 @@ extension ChronoDocument {
         designWidth: Double = 338,
         designHeight: Double = 158,
         background: ChronoGradient? = nil,
+        hasTransparentBackground: Bool? = nil,
         variables: [String: Int] = [:],
         @ChronoTimelineBuilder entries: () -> [ChronoTimelineEntry]
     ) {
@@ -113,6 +116,7 @@ extension ChronoDocument {
             designWidth: designWidth,
             designHeight: designHeight,
             background: background,
+            hasTransparentBackground: hasTransparentBackground,
             variables: variables,
             entries: entries()
         )
@@ -149,12 +153,34 @@ extension ChronoTimelineEntry {
 // MARK: - Ergonomic Node Constructors & Fluent Effect Chaining
 
 extension ChronoNode {
+    /// Embeds a local PNG or JPEG using its intrinsic pixel dimensions.
+    /// Supply upright pixels with EXIF orientation 1 or no orientation tag.
+    public static func image(_ url: URL, frame: CGRect) -> ChronoNode {
+        .image(ImageNode(url: url, frame: frame))
+    }
+
+    /// Plays every cell in row-major order. Each loop lasts `duration` seconds.
+    /// The local PNG or JPEG must contain upright pixels and divide evenly into the grid.
+    public static func animatedImage(
+        _ url: URL,
+        frame: CGRect,
+        columns: Int,
+        rows: Int,
+        duration: TimeInterval
+    ) -> ChronoNode {
+        .animatedImage(AnimatedImageNode(
+            url: url, frame: frame, columns: columns, rows: rows,
+            duration: duration
+        ))
+    }
+
     public static func effectGroup(
         x: Double,
         y: Double,
         width: Double,
         height: Double,
         clipCornerRadius: Double? = nil,
+        clipToBounds: Bool? = nil,
         compositingGroup: Bool? = nil,
         blurRadius: Double? = nil,
         variableBlur: VariableBlurSpec? = nil,
@@ -172,6 +198,7 @@ extension ChronoNode {
             width: width,
             height: height,
             clipCornerRadius: clipCornerRadius,
+            clipToBounds: clipToBounds,
             compositingGroup: compositingGroup,
             blurRadius: blurRadius,
             variableBlur: variableBlur,

@@ -39,22 +39,35 @@ public enum ChronoVectorRenderer {
         }
     }
 
-    /// Returns `true` if `document` contains any `effectGroup` with offset, scale, rotation, or opacity animations.
+    /// Returns whether the document needs a live preview timeline.
     public static func hasAnimatedEffects(_ document: ChronoDocument) -> Bool {
-        func check(_ nodes: [ChronoNode]) -> Bool {
+        preferredFrameRate(document) > 0
+    }
+
+    static func preferredFrameRate(_ document: ChronoDocument) -> Double {
+        var rate = 0.0
+        func visit(_ nodes: [ChronoNode]) {
             for node in nodes {
-                if case .effectGroup(let g) = node {
-                    if g.offsetAnimation != nil || g.scaleAnimation != nil || g.rotationAnimation != nil || g.opacityAnimation != nil {
-                        return true
+                switch node {
+                case .effectGroup(let group):
+                    if group.offsetAnimation != nil || group.scaleAnimation != nil
+                        || group.rotationAnimation != nil || group.opacityAnimation != nil {
+                        rate = max(rate, 24)
                     }
-                    if check(g.children) { return true }
+                    visit(group.children)
+                case .animatedImage(let sheet) where sheet.isValid:
+                    if sheet.frameCount > 1 { rate = max(rate, sheet.framesPerSecond) }
+                default:
+                    break
                 }
             }
-            return false
         }
-        return document.entries.contains {
-            check($0.nodes) || check($0.smallNodes ?? []) || check($0.largeNodes ?? [])
+        for entry in document.entries {
+            visit(entry.nodes)
+            visit(entry.smallNodes ?? [])
+            visit(entry.largeNodes ?? [])
         }
+        return rate
     }
 
     /// Renders a composite `@3x` preview `CGImage` alongside tappable hotspot rectangles for live in-app previews.
@@ -92,7 +105,8 @@ public enum ChronoVectorRenderer {
         canvasSize: CGSize,
         isDark: Bool,
         previewTime: TimeInterval,
-        pressedHotspotIndex: Int?
+        pressedHotspotIndex: Int?,
+        imageCache: PreviewImageCache = PreviewImageCache()
     ) -> (image: CGImage?, hotspots: [HotspotOverlay]) {
         let entry = document.entries.first ?? ChronoTimelineEntry(nodes: [])
         let resolvedNodes = entry.resolvedNodes(
@@ -105,7 +119,9 @@ public enum ChronoVectorRenderer {
         var hotspots: [HotspotOverlay] = []
         let image = try? makeRetinaCGImage(size: canvasSize, scale: renderScale) { cg in
             let fullRect = CGRect(origin: .zero, size: canvasSize)
-            if let background = document.background, !background.colors.isEmpty {
+            if document.hasTransparentBackground == true {
+                cg.clear(fullRect)
+            } else if let background = document.background, !background.colors.isEmpty {
                 drawGradient(background, in: fullRect, cornerRadius: 0, isDark: isDark, cg: cg)
             } else {
                 let fallback = isDark
@@ -118,13 +134,15 @@ public enum ChronoVectorRenderer {
             let deviceToCanvas = cg.ctm.inverted()
             func registerHotspot(_ button: ChronoNode.LinkButtonNode, bounds: CGRect) -> Bool {
                 guard let url = URL(string: button.url) else { return false }
-                let frame = bounds.applying(cg.ctm.concatenating(deviceToCanvas))
+                let visibleBounds = bounds.intersection(cg.boundingBoxOfClipPath)
+                guard !visibleBounds.isEmpty else { return false }
+                let frame = visibleBounds.applying(cg.ctm.concatenating(deviceToCanvas))
                 let index = hotspots.count
                 hotspots.append(HotspotOverlay(frame: frame, url: url, label: button.label))
                 return index == pressedHotspotIndex
             }
             for node in resolvedNodes {
-                drawNode(node, isDark: isDark, previewTime: previewTime, cg: cg, registerHotspot: registerHotspot)
+                drawNode(node, isDark: isDark, previewTime: previewTime, cg: cg, imageCache: imageCache, registerHotspot: registerHotspot)
             }
         }.image
 
@@ -155,8 +173,9 @@ public enum ChronoVectorRenderer {
                     cg.fill(fullRect)
                 }
             }
+            let imageCache = PreviewImageCache()
             for node in nodes {
-                drawNode(node, isDark: isDark, previewTime: 0, cg: cg)
+                drawNode(node, isDark: isDark, previewTime: 0, cg: cg, imageCache: imageCache)
             }
         }
         return RenderedLayer(
@@ -337,12 +356,12 @@ public enum ChronoVectorRenderer {
         easeInOut: Bool,
         autoreverses: Bool
     ) -> Double {
-        guard time > delay, duration > 0.05 else { return 0.0 }
+        guard time > delay, duration > 0 else { return 0.0 }
         let elapsed = time - delay
         let cycle = elapsed / duration
-        let cycleIdx = Int(floor(cycle))
+        guard cycle.isFinite else { return 0.0 }
         var frac = cycle - floor(cycle)
-        if autoreverses && (cycleIdx % 2 == 1) {
+        if autoreverses && floor(cycle).truncatingRemainder(dividingBy: 2) == 1 {
             frac = 1.0 - frac
         }
         if easeInOut {
@@ -356,6 +375,7 @@ public enum ChronoVectorRenderer {
         isDark: Bool,
         previewTime: TimeInterval,
         cg: CGContext,
+        imageCache: PreviewImageCache,
         registerHotspot: ((ChronoNode.LinkButtonNode, CGRect) -> Bool)? = nil
     ) {
         switch node {
@@ -516,13 +536,44 @@ public enum ChronoVectorRenderer {
                 let r = min(CGFloat(cr), min(clipRect.width, clipRect.height) * 0.5)
                 cg.addPath(CGPath(roundedRect: clipRect, cornerWidth: r, cornerHeight: r, transform: nil))
                 cg.clip()
+            } else if g.clipToBounds == true {
+                cg.clip(to: CGRect(x: 0, y: 0, width: g.width, height: g.height))
             }
 
             for child in g.children {
-                drawNode(child, isDark: isDark, previewTime: previewTime, cg: cg, registerHotspot: registerHotspot)
+                drawNode(child, isDark: isDark, previewTime: previewTime, cg: cg, imageCache: imageCache, registerHotspot: registerHotspot)
             }
             cg.restoreGState()
+
+        case .animatedImage(let sheet):
+            guard sheet.isValid, let atlas = imageCache.image(
+                at: sheet.url, pixelSize: cg.convertToDeviceSpace(sheet.frame).size,
+                columns: sheet.columns, rows: sheet.rows
+            ) else { return }
+            let index = sheet.frameIndex(at: previewTime)
+            let width = atlas.width / sheet.columns
+            let height = atlas.height / sheet.rows
+            let region = CGRect(
+                x: index % sheet.columns * width, y: index / sheet.columns * height,
+                width: width, height: height
+            )
+            guard let tile = atlas.cropping(to: region) else { return }
+            drawImage(tile, in: sheet.frame, context: cg)
+
+        case .image(let image):
+            guard image.isValid, let decoded = imageCache.image(
+                at: image.url, pixelSize: cg.convertToDeviceSpace(image.frame).size
+            ) else { return }
+            drawImage(decoded, in: image.frame, context: cg)
         }
+    }
+
+    private static func drawImage(_ image: CGImage, in frame: CGRect, context: CGContext) {
+        context.saveGState()
+        context.translateBy(x: frame.minX, y: frame.maxY)
+        context.scaleBy(x: 1, y: -1)
+        context.draw(image, in: CGRect(origin: .zero, size: frame.size))
+        context.restoreGState()
     }
 
     private static func drawAirmailStripe(_ n: ChronoNode.AirmailStripeNode, isDark: Bool, cg: CGContext) {

@@ -54,7 +54,7 @@ public enum ChronoArchiveFactoryNormalizer {
 
         let metaPayload = try reader.attachmentData(at: lastIndex)
         _ = writer.addAttachment(metaPayload, deduplicate: false)
-        return writer.finalize()
+        return try writer.finalize()
     }
 
     // MARK: - Recursive State & DisplayList Protobuf Rewriter

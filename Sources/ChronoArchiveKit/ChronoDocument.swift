@@ -865,6 +865,7 @@ public enum ChronoNode: Sendable, Equatable {
         public var width: Double
         public var height: Double
         public var clipCornerRadius: Double?
+        public var clipToBounds: Bool?
         public var compositingGroup: Bool?
         public var blurRadius: Double?
         public var variableBlur: VariableBlurSpec?
@@ -882,6 +883,7 @@ public enum ChronoNode: Sendable, Equatable {
             width: Double,
             height: Double,
             clipCornerRadius: Double? = nil,
+            clipToBounds: Bool? = nil,
             compositingGroup: Bool? = nil,
             blurRadius: Double? = nil,
             variableBlur: VariableBlurSpec? = nil,
@@ -898,6 +900,7 @@ public enum ChronoNode: Sendable, Equatable {
             self.width = width
             self.height = height
             self.clipCornerRadius = clipCornerRadius
+            self.clipToBounds = clipToBounds
             self.compositingGroup = compositingGroup
             self.blurRadius = blurRadius
             self.variableBlur = variableBlur
@@ -957,6 +960,8 @@ public enum ChronoNode: Sendable, Equatable {
     case linkButton(LinkButtonNode)
     case effectGroup(EffectGroupNode)
     case backdropGlass(BackdropGlassNode)
+    case image(ImageNode)
+    case animatedImage(AnimatedImageNode)
 
     public func scaled(sx: Double, sy: Double) -> ChronoNode {
         guard abs(sx - 1.0) > 0.001 || abs(sy - 1.0) > 0.001 else { return self }
@@ -1010,6 +1015,14 @@ public enum ChronoNode: Sendable, Equatable {
             n.x *= sx; n.y *= sy; n.width *= sx; n.height *= sy
             n.cornerRadius *= su; n.blurRadius *= su
             return .backdropGlass(n)
+        case .animatedImage(var sheet):
+            guard sheet.isValid else { return self }
+            sheet.frame = sheet.frame.applying(CGAffineTransform(scaleX: sx, y: sy))
+            return .animatedImage(sheet)
+        case .image(var image):
+            guard image.isValid else { return self }
+            image.frame = image.frame.applying(CGAffineTransform(scaleX: sx, y: sy))
+            return .image(image)
         }
     }
 
@@ -1087,6 +1100,10 @@ extension ChronoNode: Codable {
             self = .effectGroup(try EffectGroupNode(from: decoder))
         case "backdropGlass", "backdrop":
             self = .backdropGlass(try BackdropGlassNode(from: decoder))
+        case "image":
+            self = .image(try ImageNode(from: decoder))
+        case "animatedImage":
+            self = .animatedImage(try AnimatedImageNode(from: decoder))
         default:
             self = .text(try TextNode(from: decoder))
         }
@@ -1128,6 +1145,12 @@ extension ChronoNode: Codable {
         case .backdropGlass(let n):
             try container.encode("backdropGlass", forKey: .type)
             try n.encode(to: encoder)
+        case .image(let n):
+            try container.encode("image", forKey: .type)
+            try n.encode(to: encoder)
+        case .animatedImage(let sheet):
+            try container.encode("animatedImage", forKey: .type)
+            try sheet.encode(to: encoder)
         }
     }
 }
@@ -1168,9 +1191,9 @@ public struct ChronoTimelineEntry: Codable, Sendable, Equatable, Identifiable {
         id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? "main"
         offsetSeconds = (try? c.decodeIfPresent(Int.self, forKey: .offsetSeconds)) ?? 0
         entryURL = try? c.decodeIfPresent(String.self, forKey: .entryURL)
-        nodes = (try? c.decode([ChronoNode].self, forKey: .nodes)) ?? []
-        smallNodes = try? c.decodeIfPresent([ChronoNode].self, forKey: .smallNodes)
-        largeNodes = try? c.decodeIfPresent([ChronoNode].self, forKey: .largeNodes)
+        nodes = try c.decodeTemplateArray([ChronoNode].self, forKey: .nodes) ?? []
+        smallNodes = try c.decodeTemplateArray([ChronoNode].self, forKey: .smallNodes)
+        largeNodes = try c.decodeTemplateArray([ChronoNode].self, forKey: .largeNodes)
     }
 
     public func resolvedNodes(
@@ -1211,6 +1234,8 @@ public struct ChronoDocument: Codable, Sendable, Equatable, Identifiable {
     public var designWidth: Double
     public var designHeight: Double
     public var background: ChronoGradient?
+    /// Set to true to omit both the document gradient and the default appearance background.
+    public var hasTransparentBackground: Bool?
     public var variables: [String: Int]
     public var entries: [ChronoTimelineEntry]
 
@@ -1224,6 +1249,7 @@ public struct ChronoDocument: Codable, Sendable, Equatable, Identifiable {
         designWidth: Double = 338,
         designHeight: Double = 158,
         background: ChronoGradient? = nil,
+        hasTransparentBackground: Bool? = nil,
         variables: [String: Int] = [:],
         entries: [ChronoTimelineEntry]
     ) {
@@ -1236,13 +1262,14 @@ public struct ChronoDocument: Codable, Sendable, Equatable, Identifiable {
         self.designWidth = designWidth
         self.designHeight = designHeight
         self.background = background
+        self.hasTransparentBackground = hasTransparentBackground
         self.variables = variables
         self.entries = entries
     }
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, id, title, subtitle, defaultURL, reloadIntervalSeconds
-        case designWidth, designHeight, background, variables, entries
+        case designWidth, designHeight, background, hasTransparentBackground, variables, entries
         case nodes, smallNodes, largeNodes
     }
 
@@ -1257,14 +1284,15 @@ public struct ChronoDocument: Codable, Sendable, Equatable, Identifiable {
         designWidth = (try? c.decodeIfPresent(Double.self, forKey: .designWidth)) ?? 338
         designHeight = (try? c.decodeIfPresent(Double.self, forKey: .designHeight)) ?? 158
         background = try? c.decodeIfPresent(ChronoGradient.self, forKey: .background)
+        hasTransparentBackground = try c.decodeIfPresent(Bool.self, forKey: .hasTransparentBackground)
         variables = (try? c.decodeIfPresent([String: Int].self, forKey: .variables)) ?? [:]
 
-        if let decodedEntries = try? c.decode([ChronoTimelineEntry].self, forKey: .entries), !decodedEntries.isEmpty {
+        if let decodedEntries = try c.decodeTemplateArray([ChronoTimelineEntry].self, forKey: .entries), !decodedEntries.isEmpty {
             entries = decodedEntries
         } else {
-            let directNodes = (try? c.decode([ChronoNode].self, forKey: .nodes)) ?? []
-            let directSmall = try? c.decodeIfPresent([ChronoNode].self, forKey: .smallNodes)
-            let directLarge = try? c.decodeIfPresent([ChronoNode].self, forKey: .largeNodes)
+            let directNodes = try c.decodeTemplateArray([ChronoNode].self, forKey: .nodes) ?? []
+            let directSmall = try c.decodeTemplateArray([ChronoNode].self, forKey: .smallNodes)
+            let directLarge = try c.decodeTemplateArray([ChronoNode].self, forKey: .largeNodes)
             entries = [
                 ChronoTimelineEntry(
                     id: "main",
@@ -1288,11 +1316,23 @@ public struct ChronoDocument: Codable, Sendable, Equatable, Identifiable {
         try c.encode(designWidth, forKey: .designWidth)
         try c.encode(designHeight, forKey: .designHeight)
         try c.encodeIfPresent(background, forKey: .background)
+        try c.encodeIfPresent(hasTransparentBackground, forKey: .hasTransparentBackground)
         try c.encode(variables, forKey: .variables)
         try c.encode(entries, forKey: .entries)
     }
 
     public var defaultDesignSize: CGSize {
         CGSize(width: designWidth, height: designHeight)
+    }
+}
+
+private extension KeyedDecodingContainer {
+    /// Preserve legacy layout fallbacks for malformed fields while propagating image authorization failures.
+    func decodeTemplateArray<Element: Decodable>(_ type: [Element].Type, forKey key: Key) throws -> [Element]? {
+        do {
+            return try decodeIfPresent(type, forKey: key)
+        } catch is DecodingError {
+            return nil
+        }
     }
 }

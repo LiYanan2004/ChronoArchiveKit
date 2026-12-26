@@ -230,7 +230,7 @@ public enum DisplayListArchiveBuilder {
         }
     }
 
-    // MARK: Content Items (Image Tag 2, Color Tag 5, Backdrop Tag 11)
+    // MARK: Content Items (Color Tag 1, Image Tag 2, Backdrop Tag 11)
 
     /// Encodes a raster PNG attachment as `DisplayList.Content.Value.image(GraphicsImage)` (Content Tag 2).
     public static func encodeImageItem(
@@ -258,7 +258,7 @@ public enum DisplayListArchiveBuilder {
         }
     }
 
-    /// Encodes a solid color rectangle as `DisplayList.Content.Value.color(Color.Resolved)` (Content Tag 5) with zero bitmap overhead.
+    /// Encodes a solid color rectangle as `DisplayList.Content.Value.color(Color.Resolved)` (Content Tag 1).
     public static func encodeColorFillItem(
         color: ChronoRGBA,
         frame: CGRect,
@@ -269,7 +269,7 @@ public enum DisplayListArchiveBuilder {
         return ChronoProtobufEncoder.encode { itemEnc in
             itemEnc.messageField(1) { contentWrapper in
                 contentWrapper.messageField(1) { contentVal in
-                    contentVal.dataField(5, resolved, omitEmpty: false)
+                    contentVal.dataField(1, resolved, omitEmpty: false)
                 }
                 contentWrapper.varintField(2, UInt64(seed), omitZero: true)
             }
@@ -479,7 +479,7 @@ public enum DisplayListArchiveBuilder {
     public static func encodeCodableAnimation(_ spec: ChronoAnimationSpec) -> Data {
         ChronoProtobufEncoder.encode { animEnc in
             animEnc.messageField(1) { bezier in
-                bezier.float64Field(1, max(0.05, spec.duration))
+                bezier.float64Field(1, spec.duration.isFinite && spec.duration > 0 ? spec.duration : 0.05)
                 if let cp = spec.curve.controlPoints {
                     bezier.messageField(2) { solver in
                         solver.float64Field(1, cp.c1x, omitZero: true)
@@ -748,6 +748,23 @@ public enum DisplayListArchiveBuilder {
             childItems: childItems,
             frame: frame,
             identity: identity
+        )
+    }
+
+    /// Inverts mask coverage using the last row of the 4 × 5 color matrix.
+    package static func encodeInvertedAlphaItem(
+        childItems: [Data], frame: CGRect, identity: UInt32
+    ) -> Data {
+        wrapEffectItem(
+            effectValueBody: { effect in
+                effect.messageField(9) { filter in
+                    filter.messageField(4) { matrix in
+                        matrix.float32Field(19, -1)
+                        matrix.float32Field(20, 1)
+                    }
+                }
+            },
+            childItems: childItems, frame: frame, identity: identity
         )
     }
 

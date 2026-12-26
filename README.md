@@ -112,6 +112,37 @@ Or decode directly from a remote/LLM JSON payload:
 let document = try JSONDecoder().decode(ChronoDocument.self, from: jsonData)
 ```
 
+#### Local images and animated atlases
+
+Use `ChronoNode.image(url, frame: frame)` for a still image. For animation, arrange all frames in a complete rectangular grid. The compiler reads the image dimensions and plays every cell in row-major order over one loop.
+
+```swift
+ChronoNode.animatedImage(
+    atlasURL, frame: CGRect(x: 0, y: 0, width: 160, height: 138),
+    columns: 4, rows: 3, duration: 1.2
+)
+```
+
+For remote templates, use a resource identifier and let the host select the local file. Coordinates are in points and duration is in seconds.
+
+```json
+{"nodes":[{"type":"animatedImage","url":"asset://atlas","x":0,"y":0,"width":160,"height":138,"columns":4,"rows":3,"duration":1.2}]}
+```
+
+By default, decoding an image reference throws `ChronoImageDecodingError.unauthorizedImageURL`. Authorize each reference explicitly for both still images and animations.
+
+```swift
+let decoder = JSONDecoder()
+decoder.userInfo[.chronoImageDecodingPolicy] = ChronoImageDecodingPolicy.assets(["asset://atlas": atlasURL])
+let document = try decoder.decode(ChronoDocument.self, from: jsonData)
+```
+
+Keep the mapping and files under host control. The decoded document stores the selected file URLs, which are also written when you re-encode it. For trusted local documents containing file URLs, set `decoder.userInfo[.chronoImageDecodingPolicy] = ChronoImageDecodingPolicy.trustedFileURLs`. This permits access to any file URL the process can read. Reserve this option for trusted input.
+
+Use a local PNG or JPEG accessible to the compiling process. The archive embeds the original bytes. Apply any rotation or mirroring to the pixels before saving, then set EXIF orientation to 1 or omit the tag. The compiler rejects other orientations and previews skip those images.
+
+An atlas with N frames shares one image attachment and uses 2 × (N − 1) opacity animations per display state. Solid fills provide the rectangular masks. A 288-frame atlas schedules 574 opacity animations, so measure the target device's rendering cost before increasing the frame count. The host controls the actual display cadence.
+
 ### 2. Preview Live in SwiftUI
 
 ```swift

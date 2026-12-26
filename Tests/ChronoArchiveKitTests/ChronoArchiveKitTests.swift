@@ -37,7 +37,7 @@ struct ChronoArchiveKitTests {
         #expect(metaIdx == 3)
         #expect(writer.attachmentCount == 4)
 
-        let archive = writer.finalize()
+        let archive = try writer.finalize()
         #expect(archive.count.isMultiple(of: 8))
         #expect(ChronoArchiveReader.isValidArchive(archive))
 
@@ -442,6 +442,79 @@ struct ChronoArchiveKitTests {
 
         ChronoArchiveExtensionRuntime.uninstall()
         #expect(!ChronoArchiveExtensionRuntime.hasActiveProvider)
+    }
+
+    @Test("ChronoArchiveWriter streams file attachments with URL deduplication")
+    func streamingFileAttachmentRoundTrip() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+        let fileA = tempDir.appendingPathComponent("chrono-stream-a-\(UUID().uuidString).bin")
+        let fileB = tempDir.appendingPathComponent("chrono-stream-b-\(UUID().uuidString).bin")
+        let payloadA = Data((0..<(300 * 1024)).map { UInt8($0 & 0xFF) })
+        let payloadB = Data("hello-chrono-stream".utf8)
+        try payloadA.write(to: fileA)
+        try payloadB.write(to: fileB)
+        defer {
+            try? FileManager.default.removeItem(at: fileA)
+            try? FileManager.default.removeItem(at: fileB)
+        }
+
+        let writer = ChronoArchiveWriter()
+        let idxA1 = try writer.addAttachment(contentsOf: fileA)
+        let idxA2 = try writer.addAttachment(contentsOf: fileA)
+        let idxB = try writer.addAttachment(contentsOf: fileB)
+        let meta = ChronoArchiveMetadata(stateAttachments: [idxB], dataAttachment: nil)
+        let metaIdx = writer.addAttachment(try JSONEncoder().encode(meta), deduplicate: false)
+
+        #expect(idxA1 == 0)
+        #expect(idxA2 == 0)
+        #expect(idxB == 1)
+        #expect(metaIdx == 2)
+        #expect(writer.attachmentCount == 3)
+
+        let archive = try writer.finalize()
+        let reader = try ChronoArchiveReader(data: archive)
+        #expect(reader.entries.count == 3)
+        #expect(try reader.attachmentData(at: 0) == payloadA)
+        #expect(try reader.attachmentData(at: 1) == payloadB)
+        #expect(try reader.decodeMetadata().stateAttachments == [1])
+    }
+
+    @Test("ChronoNode.image and animatedImage compile via ChronoDocument DSL sharing one streamed attachment")
+    func imageAndAnimatedImageDSLCompilation() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+        let stageURL = tempDir.appendingPathComponent("chrono-stage-\(UUID().uuidString).png")
+        let sheetURL = tempDir.appendingPathComponent("chrono-sheet-\(UUID().uuidString).png")
+        let maskLayer = try ChronoVectorRenderer.renderRoundedRectMaskLayer(size: CGSize(width: 16, height: 16), cornerRadius: 0)
+        try maskLayer.pngData.write(to: stageURL)
+        let atlas = try ChronoVectorRenderer.renderRoundedRectMaskLayer(size: CGSize(width: 16, height: 15), cornerRadius: 0)
+        try atlas.pngData.write(to: sheetURL)
+        defer {
+            try? FileManager.default.removeItem(at: stageURL)
+            try? FileManager.default.removeItem(at: sheetURL)
+        }
+
+        let doc = ChronoDocument(
+            id: "sprite-dsl-test",
+            title: "SpriteDSL",
+            defaultURL: "",
+            designWidth: 820,
+            designHeight: 384,
+            hasTransparentBackground: true
+        ) {
+            ChronoNode.image(stageURL, frame: CGRect(x: 0, y: 0, width: 820, height: 384))
+            ChronoNode.animatedImage(
+                sheetURL, frame: CGRect(x: 376, y: 0, width: 444, height: 384),
+                columns: 4, rows: 3,
+                duration: 1.2
+            )
+        }
+
+        let report = try ChronoArchiveCompiler.compile(document: doc)
+        let reader = try ChronoArchiveReader(data: report.archiveData)
+        // Stage and atlas, one shared state, auxiliary plist and metadata.
+        #expect(reader.entries.count == 5)
+        let meta = try reader.decodeMetadata()
+        #expect(Set(meta.stateAttachments).count == 1)
     }
     #endif
 }

@@ -78,6 +78,7 @@ public enum ChronoArchiveCompiler {
         request: CompileRequest = .init()
     ) throws -> CompileReport {
         let writer = ChronoArchiveWriter()
+        var imageValidator = ImageAssetValidator()
         let activeEntries: [ChronoTimelineEntry]
         if request.isPlaceholder {
             activeEntries = [document.entries.first ?? ChronoTimelineEntry(id: "placeholder", offsetSeconds: 0, nodes: [])]
@@ -93,11 +94,13 @@ public enum ChronoArchiveCompiler {
 
         var stateAttachmentIndices: [Int] = []
         var viewMetadataEntries: [[String: Any]] = []
-        var identityCounter: UInt32 = 100
+        var highestIdentity: UInt32 = 100
         var maxHotspotsInEntry = 0
         var maxUnmatchedAppIntentsInEntry = 0
 
         for entry in activeEntries {
+            // Equivalent appearances can share a state. Reserve a distinct range for each timeline entry.
+            let entryIdentityBase = highestIdentity
             let entryURLString = (entry.entryURL ?? document.defaultURL)
                 .replacingOccurrences(of: "{{id}}", with: document.id)
             let entryURL = URL(string: entryURLString)
@@ -117,15 +120,17 @@ public enum ChronoArchiveCompiler {
                 } else {
                     var hotspotCount = 0
                     var unmatchedIntentCount = 0
+                    var stateIdentityCounter = entryIdentityBase
                     let contentItems = try compileDisplayListItems(
                         nodes: resolvedNodes,
                         canvasSize: request.targetSize,
                         background: document.background,
-                        drawsBackground: perm.drawsBackground,
+                        drawsBackground: perm.drawsBackground && document.hasTransparentBackground != true,
                         isDark: perm.isDark,
                         templateAppIntents: request.templateAppIntents,
                         writer: writer,
-                        identityCounter: &identityCounter,
+                        imageValidator: &imageValidator,
+                        identityCounter: &stateIdentityCounter,
                         hotspotCounter: &hotspotCount,
                         unmatchedIntentCounter: &unmatchedIntentCount
                     )
@@ -134,8 +139,8 @@ public enum ChronoArchiveCompiler {
 
                     let rootItems: [Data]
                     if let entryURL {
-                        identityCounter &+= 1
-                        let rootURLIdentity = identityCounter
+                        stateIdentityCounter &+= 1
+                        let rootURLIdentity = stateIdentityCounter
                         let urlPlist = try ChronoTemplateExtractor.encodeWidgetURLModifierPlist(
                             url: entryURL,
                             identity: rootURLIdentity,
@@ -154,6 +159,7 @@ public enum ChronoArchiveCompiler {
                         rootItems = contentItems
                     }
 
+                    highestIdentity = max(highestIdentity, stateIdentityCounter)
                     let stateProtobuf = DisplayListArchiveBuilder.encodeState(
                         size: request.targetSize,
                         rootItems: rootItems
@@ -214,7 +220,7 @@ public enum ChronoArchiveCompiler {
         let metadataJSON = try JSONEncoder().encode(metadata)
         _ = writer.addAttachment(metadataJSON, deduplicate: false)
 
-        let finalArchive = writer.finalize()
+        let finalArchive = try writer.finalize()
         return CompileReport(
             archiveData: finalArchive,
             stateCount: stateAttachmentIndices.count,
@@ -236,6 +242,7 @@ public enum ChronoArchiveCompiler {
         isDark: Bool,
         templateAppIntents: [ChronoExtractedAppIntent],
         writer: ChronoArchiveWriter,
+        imageValidator: inout ImageAssetValidator,
         identityCounter: inout UInt32,
         hotspotCounter: inout Int,
         unmatchedIntentCounter: inout Int
@@ -368,11 +375,42 @@ public enum ChronoArchiveCompiler {
                     isDark: isDark,
                     templateAppIntents: templateAppIntents,
                     writer: writer,
+                    imageValidator: &imageValidator,
                     identityCounter: &identityCounter,
                     hotspotCounter: &hotspotCounter,
                     unmatchedIntentCounter: &unmatchedIntentCounter
                 )
                 items.append(groupItem)
+
+            case .animatedImage(let sheet):
+                if let error = sheet.validationError { throw error }
+                try flushStaticBatch()
+                let pixelSize = try imageValidator.pixelSize(for: sheet.url)
+                guard sheet.fits(pixelSize: pixelSize) else {
+                    throw ChronoArchiveError.imageGridMismatch(
+                        columns: sheet.columns, rows: sheet.rows,
+                        width: Int(pixelSize.width), height: Int(pixelSize.height)
+                    )
+                }
+                items.append(try sheet.encodeDisplayList(
+                    pixelSize: pixelSize, writer: writer, identityCounter: &identityCounter
+                ))
+
+            case .image(let image):
+                guard image.url.isFileURL else { throw ChronoArchiveError.invalidImageFile(image.url) }
+                guard image.isValid else { throw ChronoArchiveError.invalidImageFrame }
+                try flushStaticBatch()
+                let frame = image.frame
+                let pixelSize = try imageValidator.pixelSize(for: image.url)
+                let imageIndex = try writer.addAttachment(contentsOf: image.url)
+                identityCounter &+= 1
+                items.append(DisplayListArchiveBuilder.encodeImageItem(
+                    pngAttachmentIndex: imageIndex,
+                    scale: pixelSize.width / frame.width,
+                    pixelSize: pixelSize,
+                    frame: frame,
+                    identity: identityCounter
+                ))
 
             default:
                 pendingStaticBatch.append(node)
@@ -463,6 +501,7 @@ public enum ChronoArchiveCompiler {
         isDark: Bool,
         templateAppIntents: [ChronoExtractedAppIntent],
         writer: ChronoArchiveWriter,
+        imageValidator: inout ImageAssetValidator,
         identityCounter: inout UInt32,
         hotspotCounter: inout Int,
         unmatchedIntentCounter: inout Int
@@ -479,6 +518,7 @@ public enum ChronoArchiveCompiler {
             isDark: isDark,
             templateAppIntents: templateAppIntents,
             writer: writer,
+            imageValidator: &imageValidator,
             identityCounter: &identityCounter,
             hotspotCounter: &hotspotCounter,
             unmatchedIntentCounter: &unmatchedIntentCounter
@@ -540,21 +580,24 @@ public enum ChronoArchiveCompiler {
             }
         }
 
-        if let cr = group.clipCornerRadius, cr > 0.1 {
-            let maskLayer = try ChronoVectorRenderer.renderRoundedRectMaskLayer(
-                size: localSize,
-                cornerRadius: CGFloat(cr)
-            )
-            let maskIdx = writer.addAttachment(maskLayer.pngData)
+        let cornerRadius = group.clipCornerRadius ?? 0
+        if cornerRadius > 0.1 || group.clipToBounds == true {
             identityCounter &+= 1
-            let maskItem = DisplayListArchiveBuilder.encodeImageItem(
-                pngAttachmentIndex: maskIdx,
-                scale: maskLayer.scale,
-                pixelSize: maskLayer.pixelSize,
-                frame: localFrame,
-                identity: identityCounter,
-                seed: 1
-            )
+            let maskItem: Data
+            if cornerRadius > 0.1 {
+                let maskLayer = try ChronoVectorRenderer.renderRoundedRectMaskLayer(
+                    size: localSize, cornerRadius: CGFloat(cornerRadius)
+                )
+                maskItem = DisplayListArchiveBuilder.encodeImageItem(
+                    pngAttachmentIndex: writer.addAttachment(maskLayer.pngData),
+                    scale: maskLayer.scale, pixelSize: maskLayer.pixelSize,
+                    frame: localFrame, identity: identityCounter
+                )
+            } else {
+                maskItem = DisplayListArchiveBuilder.encodeColorFillItem(
+                    color: .white, frame: localFrame, identity: identityCounter
+                )
+            }
             wrappers.append { children, frame, id in
                 DisplayListArchiveBuilder.encodeMaskItem(
                     maskItems: [maskItem],
