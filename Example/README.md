@@ -15,6 +15,7 @@ Open `ChronoArchiveKitExample.xcworkspace`, run `ChronoArchiveKitExample` on an 
 | File | Role |
 | :--- | :--- |
 | `Sources/Shared/PublishedWidget.swift` | Reads and writes the published document in the App Group. |
+| `Sources/Shared/ExampleAppIntents.swift` | The intent behind the Push-Ups button, which counts without opening the app. |
 | `Sources/WidgetExtension/ExampleWidgetBundle.swift` | Hands that document to `ChronoArchiveExtensionRuntime`, which compiles it. |
 | `Sources/App/WidgetLibrary.swift` | App state, publishing, and widget taps decoded with `ChronoVariableAction`. |
 | `Sources/App/GalleryView.swift`, `SampleDetailView.swift`, `DocumentEditor.swift` | Gallery, detail, and JSON editor screens. |

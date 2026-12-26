@@ -37,7 +37,7 @@ struct SampleDetailView: View {
             .navigationTitle(sample.name)
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $isEditing) {
-                DocumentEditor(document: sample.document) { library.update($0) }
+                DocumentEditor(document: sample.document) { library.save($0, editedFrom: $1) }
             }
         }
     }

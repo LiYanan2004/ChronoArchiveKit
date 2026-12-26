@@ -15,12 +15,14 @@ public struct ChronoSample: Identifiable, Sendable {
     public var document: ChronoDocument
 
     /// All samples. `urlScheme` must be registered by the host app for taps to reach it.
-    public static func all(urlScheme: String = "chronoarchive") -> [ChronoSample] {
+    /// See ``pushUps(urlScheme:appIntent:)`` for `appIntent`.
+    public static func all(urlScheme: String = "chronoarchive", appIntent: String? = nil) -> [ChronoSample] {
         [
             nowPlaying(urlScheme: urlScheme),
             hydration(urlScheme: urlScheme),
             goldenHour(urlScheme: urlScheme),
             boardingPass(urlScheme: urlScheme),
+            pushUps(urlScheme: urlScheme, appIntent: appIntent),
         ]
     }
 }
