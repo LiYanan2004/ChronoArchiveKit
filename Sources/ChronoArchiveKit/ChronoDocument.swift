@@ -818,10 +818,21 @@ public enum ChronoNode: Sendable, Equatable {
     public struct VariableBlurSpec: Codable, Sendable, Equatable {
         public var radius: Double
         public var direction: VariableBlurDirection
+        /// Whether edge weights are normalized to keep blurred boundaries opaque (`CAFilter` `inputNormalizeEdges`).
+        public var isOpaque: Bool
+        /// Whether dithering is enabled on the blur output (`CAFilter` `inputDither`).
+        public var dither: Bool
 
-        public init(radius: Double = 14, direction: VariableBlurDirection = .topToBottom) {
+        public init(
+            radius: Double = 14,
+            direction: VariableBlurDirection = .topToBottom,
+            isOpaque: Bool = false,
+            dither: Bool = false
+        ) {
             self.radius = radius
             self.direction = direction
+            self.isOpaque = isOpaque
+            self.dither = dither
         }
     }
 
@@ -868,6 +879,10 @@ public enum ChronoNode: Sendable, Equatable {
         public var clipToBounds: Bool?
         public var compositingGroup: Bool?
         public var blurRadius: Double?
+        /// Whether Gaussian blur normalizes edge weights to stay opaque within the group bounds (`CAFilter` `inputNormalizeEdges`).
+        public var blurIsOpaque: Bool?
+        /// Whether dithering is enabled on the Gaussian blur output (`CAFilter` `inputDither`).
+        public var blurDither: Bool?
         public var variableBlur: VariableBlurSpec?
         public var alphaThreshold: AlphaThresholdSpec?
         public var rotation3D: Rotation3DSpec?
@@ -886,6 +901,8 @@ public enum ChronoNode: Sendable, Equatable {
             clipToBounds: Bool? = nil,
             compositingGroup: Bool? = nil,
             blurRadius: Double? = nil,
+            blurIsOpaque: Bool? = nil,
+            blurDither: Bool? = nil,
             variableBlur: VariableBlurSpec? = nil,
             alphaThreshold: AlphaThresholdSpec? = nil,
             rotation3D: Rotation3DSpec? = nil,
@@ -903,6 +920,8 @@ public enum ChronoNode: Sendable, Equatable {
             self.clipToBounds = clipToBounds
             self.compositingGroup = compositingGroup
             self.blurRadius = blurRadius
+            self.blurIsOpaque = blurIsOpaque
+            self.blurDither = blurDither
             self.variableBlur = variableBlur
             self.alphaThreshold = alphaThreshold
             self.rotation3D = rotation3D
@@ -922,6 +941,10 @@ public enum ChronoNode: Sendable, Equatable {
         public var height: Double
         public var cornerRadius: Double
         public var blurRadius: Double
+        /// Whether the backdrop Gaussian blur normalizes edge weights to stay opaque up to the card border (`CAFilter` `inputNormalizeEdges`), matching SwiftUI materials.
+        public var blurIsOpaque: Bool
+        /// Whether dithering is enabled on the backdrop Gaussian blur (`CAFilter` `inputDither`), matching SwiftUI materials.
+        public var blurDither: Bool
         public var saturation: Double
         public var tint: ChronoColor
         public var borderColor: ChronoColor?
@@ -933,6 +956,8 @@ public enum ChronoNode: Sendable, Equatable {
             height: Double,
             cornerRadius: Double = 18,
             blurRadius: Double = 16,
+            blurIsOpaque: Bool = true,
+            blurDither: Bool = true,
             saturation: Double = 1.6,
             tint: ChronoColor = .solid("#FFFFFF30"),
             borderColor: ChronoColor? = .solid("#FFFFFF70")
@@ -943,6 +968,8 @@ public enum ChronoNode: Sendable, Equatable {
             self.height = height
             self.cornerRadius = cornerRadius
             self.blurRadius = blurRadius
+            self.blurIsOpaque = blurIsOpaque
+            self.blurDither = blurDither
             self.saturation = saturation
             self.tint = tint
             self.borderColor = borderColor

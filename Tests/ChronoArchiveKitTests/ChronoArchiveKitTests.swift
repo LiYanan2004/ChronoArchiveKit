@@ -189,6 +189,68 @@ struct ChronoArchiveKitTests {
         }
     }
 
+    @Test("Backdrop, blur, and variableBlur builders encode BlurStyle isOpaque and dither flags")
+    func blurStyleOpaqueAndDitherWireFormat() throws {
+        func messages(_ data: Data, _ tags: UInt64...) -> [Data] {
+            tags.reduce([data]) { current, tag in
+                current.flatMap { message in
+                    (ChronoProtobufReader.decodeFields(from: message) ?? []).compactMap { field -> Data? in
+                        guard field.tag == tag, case .lengthDelimited(let bytes) = field.value else { return nil }
+                        return bytes
+                    }
+                }
+            }
+        }
+
+        let frame = CGRect(x: 0, y: 0, width: 120, height: 60)
+        let child = DisplayListArchiveBuilder.encodeColorFillItem(color: .white, frame: frame, identity: 1)
+
+        // Backdrop defaults to opaque + dithered blur (matching SwiftUI Material).
+        let defaultBackdrop = DisplayListArchiveBuilder.encodeBackdropItem(
+            blurRadius: 16, saturation: 1.6, frame: frame, identity: 10
+        )
+        let defaultBackdropBlur = try #require(messages(defaultBackdrop, 1, 1, 11, 3, 1).first)
+        let defaultBackdropFields = try #require(ChronoProtobufReader.decodeFields(from: defaultBackdropBlur))
+        #expect(defaultBackdropFields.first(where: { $0.tag == 2 })?.value == .varint(1))
+        #expect(defaultBackdropFields.first(where: { $0.tag == 3 })?.value == .varint(1))
+
+        let softBackdrop = DisplayListArchiveBuilder.encodeBackdropItem(
+            blurRadius: 16, blurIsOpaque: false, blurDither: false, saturation: 1.6, frame: frame, identity: 11
+        )
+        let softBackdropBlur = try #require(messages(softBackdrop, 1, 1, 11, 3, 1).first)
+        let softBackdropFields = try #require(ChronoProtobufReader.decodeFields(from: softBackdropBlur))
+        #expect(softBackdropFields.first(where: { $0.tag == 2 }) == nil)
+        #expect(softBackdropFields.first(where: { $0.tag == 3 }) == nil)
+
+        // Effect blur defaults to non-opaque/non-dithered and encodes Field 2 & Field 3 when enabled.
+        let opaqueBlur = DisplayListArchiveBuilder.encodeBlurFilterItem(
+            radius: 10, isOpaque: true, dither: true, childItems: [child], frame: frame, identity: 20
+        )
+        let opaqueBlurMsg = try #require(messages(opaqueBlur, 2, 1, 9, 1).first)
+        let opaqueBlurFields = try #require(ChronoProtobufReader.decodeFields(from: opaqueBlurMsg))
+        #expect(opaqueBlurFields.first(where: { $0.tag == 2 })?.value == .varint(1))
+        #expect(opaqueBlurFields.first(where: { $0.tag == 3 })?.value == .varint(1))
+
+        let defaultBlur = DisplayListArchiveBuilder.encodeBlurFilterItem(
+            radius: 10, childItems: [child], frame: frame, identity: 21
+        )
+        let defaultBlurMsg = try #require(messages(defaultBlur, 2, 1, 9, 1).first)
+        let defaultBlurFields = try #require(ChronoProtobufReader.decodeFields(from: defaultBlurMsg))
+        #expect(defaultBlurFields.first(where: { $0.tag == 2 }) == nil)
+        #expect(defaultBlurFields.first(where: { $0.tag == 3 }) == nil)
+
+        // VariableBlur encodes Field 2 & Field 3 when enabled.
+        let opaqueVarBlur = DisplayListArchiveBuilder.encodeVariableBlurFilterItem(
+            radius: 14, isOpaque: true, dither: true,
+            maskPNGAttachmentIndex: 0, maskScale: 2, maskPixelSize: CGSize(width: 240, height: 120),
+            childItems: [child], frame: frame, identity: 30
+        )
+        let opaqueVarBlurMsg = try #require(messages(opaqueVarBlur, 2, 1, 9, 18).first)
+        let opaqueVarBlurFields = try #require(ChronoProtobufReader.decodeFields(from: opaqueVarBlurMsg))
+        #expect(opaqueVarBlurFields.first(where: { $0.tag == 2 })?.value == .varint(1))
+        #expect(opaqueVarBlurFields.first(where: { $0.tag == 3 })?.value == .varint(1))
+    }
+
     // MARK: - 3. Universal CHSWidget Kind & Template Metadata Extraction
 
     #if canImport(Darwin)
@@ -431,6 +493,66 @@ struct ChronoArchiveKitTests {
         #expect(bytes0 != bytes1)
     }
 
+    @Test("Opaque and dithered blur compile through ChronoArchiveCompiler and round-trip JSON")
+    func opaqueBlurCompileAndCodable() throws {
+        func messages(_ data: Data, _ tags: UInt64...) -> [Data] {
+            tags.reduce([data]) { current, tag in
+                current.flatMap { message in
+                    (ChronoProtobufReader.decodeFields(from: message) ?? []).compactMap { field -> Data? in
+                        guard field.tag == tag, case .lengthDelimited(let bytes) = field.value else { return nil }
+                        return bytes
+                    }
+                }
+            }
+        }
+
+        // Compiling opaque + dithered blur options propagates Field 2 and Field 3 into archived DisplayList payloads.
+        let compiledDoc = ChronoDocument(
+            title: "OpaqueBlur",
+            defaultURL: "",
+            background: ChronoGradient(colors: ["#000000", "#000000"])
+        ) {
+            ChronoNode.backdropGlass(.init(x: 10, y: 10, width: 100, height: 60, blurRadius: 12, blurIsOpaque: true, blurDither: true))
+            ChronoNode.backdropGlass(.init(x: 120, y: 10, width: 100, height: 60, blurRadius: 12, blurIsOpaque: false, blurDither: false))
+            ChronoNode.effectGroup(
+                x: 40, y: 20, width: 120, height: 60,
+                blurRadius: 10, blurIsOpaque: true, blurDither: true,
+                variableBlur: .init(radius: 10, direction: .topToBottom, isOpaque: true, dither: true)
+            ) {
+                ChronoNode.roundedRect(.init(x: 0, y: 0, width: 120, height: 60, cornerRadius: 0, fill: "#FF0000"))
+            }
+        }
+        let encodedJSON = try JSONEncoder().encode(compiledDoc)
+        let decodedDoc = try JSONDecoder().decode(ChronoDocument.self, from: encodedJSON)
+        #expect(decodedDoc == compiledDoc)
+
+        let report = try ChronoArchiveCompiler.compile(document: compiledDoc)
+        let reader = try ChronoArchiveReader(data: report.archiveData)
+        let meta = try reader.decodeMetadata()
+        let stateBytes = try reader.attachmentData(at: meta.stateAttachments[0])
+        let rootItems = messages(stateBytes, 2, 1)
+        // Find backdrop items (wrapped in outer mask Effect Tag 6) and check BlurStyle Fields 2 & 3.
+        let backdropBlurs = rootItems.flatMap { messages($0, 2, 2, 1, 1, 1, 11, 3, 1) }
+        try #require(backdropBlurs.count == 2)
+        let firstBackdropFields = try #require(ChronoProtobufReader.decodeFields(from: backdropBlurs[0]))
+        let secondBackdropFields = try #require(ChronoProtobufReader.decodeFields(from: backdropBlurs[1]))
+        #expect(firstBackdropFields.first(where: { $0.tag == 2 })?.value == .varint(1))
+        #expect(firstBackdropFields.first(where: { $0.tag == 3 })?.value == .varint(1))
+        #expect(secondBackdropFields.first(where: { $0.tag == 2 }) == nil)
+        #expect(secondBackdropFields.first(where: { $0.tag == 3 }) == nil)
+
+        // Find variableBlur (outer) and blur (inner) on the effectGroup and check Fields 2 & 3.
+        let varBlurMsgs = rootItems.flatMap { messages($0, 2, 1, 9, 18) }
+        let innerBlurMsgs = rootItems.flatMap { messages($0, 2, 2, 1, 2, 1, 9, 1) }
+        try #require(varBlurMsgs.count == 1)
+        try #require(innerBlurMsgs.count == 1)
+        let varBlurFields = try #require(ChronoProtobufReader.decodeFields(from: varBlurMsgs[0]))
+        let innerBlurFields = try #require(ChronoProtobufReader.decodeFields(from: innerBlurMsgs[0]))
+        #expect(varBlurFields.first(where: { $0.tag == 2 })?.value == .varint(1))
+        #expect(varBlurFields.first(where: { $0.tag == 3 })?.value == .varint(1))
+        #expect(innerBlurFields.first(where: { $0.tag == 2 })?.value == .varint(1))
+        #expect(innerBlurFields.first(where: { $0.tag == 3 })?.value == .varint(1))
+    }
     @Test("ChronoArchiveExtensionRuntime stays uninstalled until explicitly invoked")
     func optInExtensionRuntimeBehavior() {
         #expect(!ChronoArchiveExtensionRuntime.isInstalled)
