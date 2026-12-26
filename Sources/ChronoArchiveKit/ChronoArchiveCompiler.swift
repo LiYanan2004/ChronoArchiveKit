@@ -442,19 +442,13 @@ public enum ChronoArchiveCompiler {
         )
     }
 
+    /// Finds the seeded intent with the given type name, with or without its module prefix.
     private static func matchTemplateIntent(
-        _ key: String,
+        _ name: String,
         in intents: [ChronoExtractedAppIntent]
     ) -> ChronoExtractedAppIntent? {
-        guard !intents.isEmpty else { return nil }
-        if key.isEmpty || key == "*" {
-            return intents.first
-        }
-        if let idx = Int(key), intents.indices.contains(idx) {
-            return intents[idx]
-        }
-        let exact = intents.filter { $0.identifier == key }
-        let matches = exact.isEmpty ? intents.filter { $0.identifier?.hasSuffix(".\(key)") == true } : exact
+        let exact = intents.filter { $0.identifier == name }
+        let matches = exact.isEmpty ? intents.filter { $0.identifier?.hasSuffix(".\(name)") == true } : exact
         return matches.first(where: \.isEnabled) ?? matches.first
     }
 

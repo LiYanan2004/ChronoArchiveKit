@@ -313,6 +313,15 @@ struct ChronoArchiveKitTests {
         #expect(fallback.interactiveHotspotCount == 2)
         #expect(fallback.unmatchedAppIntentCount == 1)
         #expect(ChronoTemplateExtractor.extractAppIntents(from: fallback.archiveData).isEmpty)
+
+        // Only a type name selects an intent, so malformed JSON can't trigger an arbitrary one.
+        for name in ["", "*", "0", "ChronoCounterIntent"] {
+            let report = try ChronoArchiveCompiler.compile(
+                document: Self.interactivePressDeck(intentIdentifier: name),
+                request: .matching(template: template)
+            )
+            #expect(report.unmatchedAppIntentCount == 1)
+        }
     }
 
     @Test("Only meaningful scales create a pressed state")
