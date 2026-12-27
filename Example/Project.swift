@@ -28,6 +28,7 @@ let project = Project(
             deploymentTargets: .iOS("18.0"),
             infoPlist: .extendingDefault(with: [
                 "CFBundleDisplayName": "ChronoArchive",
+                "NSSupportsLiveActivities": true,
                 "UILaunchScreen": [:],
                 "CFBundleURLTypes": [
                     [
@@ -43,6 +44,7 @@ let project = Project(
             entitlements: .file(path: "Config/Example.entitlements"),
             dependencies: [
                 .package(product: "ChronoArchiveKit"),
+                .package(product: "ChronoArchiveSamples"),
                 .target(name: "ChronoArchiveKitExampleWidget"),
             ]
         ),
@@ -65,6 +67,7 @@ let project = Project(
             entitlements: .file(path: "Config/Example.entitlements"),
             dependencies: [
                 .package(product: "ChronoArchiveExtension"),
+                .package(product: "ChronoArchiveSamples"),
             ],
             settings: .settings(
                 base: [

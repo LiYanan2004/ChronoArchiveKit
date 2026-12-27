@@ -67,6 +67,11 @@ public enum ChronoVectorRenderer {
             visit(entry.smallNodes ?? [])
             visit(entry.largeNodes ?? [])
         }
+        for surface in ChronoLiveActivitySurface.allCases {
+            if let spec = document.liveActivity?.spec(for: surface) {
+                visit(spec.nodes)
+            }
+        }
         return rate
     }
 
@@ -147,6 +152,67 @@ public enum ChronoVectorRenderer {
         }.image
 
         return (image, hotspots)
+    }
+
+    /// Renders a `@3x` composite preview `CGImage` and hotspot rectangles for a Live Activity presentation surface.
+    public static func renderLiveActivityPreview(
+        document: ChronoDocument,
+        surface: ChronoLiveActivitySurface,
+        targetSize: CGSize? = nil,
+        isDark: Bool,
+        previewTime: TimeInterval = 0
+    ) -> (image: CGImage?, hotspots: [HotspotOverlay], pointSize: CGSize) {
+        renderLiveActivityPreview(
+            document: document,
+            surface: surface,
+            targetSize: targetSize,
+            isDark: isDark,
+            previewTime: previewTime,
+            pressedHotspotIndex: nil
+        )
+    }
+
+    internal static func renderLiveActivityPreview(
+        document: ChronoDocument,
+        surface: ChronoLiveActivitySurface,
+        targetSize: CGSize? = nil,
+        isDark: Bool,
+        previewTime: TimeInterval,
+        pressedHotspotIndex: Int?,
+        imageCache: PreviewImageCache = PreviewImageCache()
+    ) -> (image: CGImage?, hotspots: [HotspotOverlay], pointSize: CGSize) {
+        let resolved = document.resolvedLiveActivitySurface(surface, targetSize: targetSize)
+        let effectiveDark = surface.isDynamicIsland ? true : isDark
+        var hotspots: [HotspotOverlay] = []
+
+        let image = try? makeRetinaCGImage(size: resolved.size, scale: renderScale) { cg in
+            let fullRect = CGRect(origin: .zero, size: resolved.size)
+            if let background = resolved.background, !background.colors.isEmpty {
+                drawGradient(background, in: fullRect, cornerRadius: 0, isDark: effectiveDark, cg: cg)
+            } else if surface.isDynamicIsland {
+                cg.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+                cg.fill(fullRect)
+            } else {
+                let fallback = effectiveDark
+                    ? CGColor(srgbRed: 0.08, green: 0.10, blue: 0.15, alpha: 1)
+                    : CGColor(srgbRed: 0.99, green: 0.985, blue: 0.97, alpha: 1)
+                cg.setFillColor(fallback)
+                cg.fill(fullRect)
+            }
+            let deviceToCanvas = cg.ctm.inverted()
+            func registerHotspot(_ button: ChronoNode.LinkButtonNode, bounds: CGRect) -> Bool {
+                guard let url = URL(string: button.url) else { return false }
+                let frame = bounds.applying(cg.ctm.concatenating(deviceToCanvas))
+                let index = hotspots.count
+                hotspots.append(HotspotOverlay(frame: frame, url: url, label: button.label))
+                return index == pressedHotspotIndex
+            }
+            for node in resolved.nodes {
+                drawNode(node, isDark: effectiveDark, previewTime: previewTime, cg: cg, imageCache: imageCache, registerHotspot: registerHotspot)
+            }
+        }.image
+
+        return (image, hotspots, resolved.size)
     }
 
     // MARK: - Modular Layer Rasterizers for Z-Ordered DisplayList Compilation
@@ -266,23 +332,7 @@ public enum ChronoVectorRenderer {
     ) throws -> RenderedLayer {
         let maskScale: CGFloat = 2.0
         let png = try recordRetinaPNG(size: size, scale: maskScale) { cg in
-            let space = CGColorSpace(name: CGColorSpace.sRGB)!
-            let c0 = CGColor(colorSpace: space, components: [1, 1, 1, 0])!
-            let c1 = CGColor(colorSpace: space, components: [1, 1, 1, 1])!
-            guard let grad = CGGradient(colorsSpace: space, colors: [c0, c1] as CFArray, locations: [0.0, 1.0]) else { return }
-
-            switch direction {
-            case .topToBottom:
-                cg.drawLinearGradient(grad, start: .zero, end: CGPoint(x: 0, y: size.height), options: [.drawsAfterEndLocation])
-            case .bottomToTop:
-                cg.drawLinearGradient(grad, start: CGPoint(x: 0, y: size.height), end: .zero, options: [.drawsAfterEndLocation])
-            case .leftToRight:
-                cg.drawLinearGradient(grad, start: .zero, end: CGPoint(x: size.width, y: 0), options: [.drawsAfterEndLocation])
-            case .radial:
-                let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
-                let maxR = hypot(size.width, size.height) * 0.5
-                cg.drawRadialGradient(grad, startCenter: center, startRadius: maxR * 0.15, endCenter: center, endRadius: maxR, options: [.drawsAfterEndLocation])
-            }
+            drawVariableBlurMask(size: size, direction: direction, cg: cg)
         }
         return RenderedLayer(
             pngData: png.data,
@@ -292,9 +342,33 @@ public enum ChronoVectorRenderer {
         )
     }
 
+    static func drawVariableBlurMask(
+        size: CGSize,
+        direction: ChronoNode.VariableBlurDirection,
+        cg: CGContext
+    ) {
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let c0 = CGColor(colorSpace: space, components: [1, 1, 1, 0])!
+        let c1 = CGColor(colorSpace: space, components: [1, 1, 1, 1])!
+        guard let grad = CGGradient(colorsSpace: space, colors: [c0, c1] as CFArray, locations: [0.0, 1.0]) else { return }
+
+        switch direction {
+        case .topToBottom:
+            cg.drawLinearGradient(grad, start: .zero, end: CGPoint(x: 0, y: size.height), options: [.drawsAfterEndLocation])
+        case .bottomToTop:
+            cg.drawLinearGradient(grad, start: CGPoint(x: 0, y: size.height), end: .zero, options: [.drawsAfterEndLocation])
+        case .leftToRight:
+            cg.drawLinearGradient(grad, start: .zero, end: CGPoint(x: size.width, y: 0), options: [.drawsAfterEndLocation])
+        case .radial:
+            let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+            let maxR = hypot(size.width, size.height) * 0.5
+            cg.drawRadialGradient(grad, startCenter: center, startRadius: maxR * 0.15, endCenter: center, endRadius: maxR, options: [.drawsAfterEndLocation])
+        }
+    }
+
     // MARK: - CoreGraphics Bitmap Context Helpers
 
-    private static func makeRetinaCGImage(
+    static func makeRetinaCGImage(
         size: CGSize,
         scale: CGFloat,
         draw: (CGContext) -> Void
@@ -349,6 +423,9 @@ public enum ChronoVectorRenderer {
 
     // MARK: - Primitive Node Drawing
 
+    /// Records a button from its bounds in the current drawing space, and returns whether it is being pressed.
+    typealias HotspotRegistration = (_ button: ChronoNode.LinkButtonNode, _ bounds: CGRect) -> Bool
+
     private static func animProgress(
         time: TimeInterval,
         duration: Double,
@@ -370,13 +447,13 @@ public enum ChronoVectorRenderer {
         return frac
     }
 
-    private static func drawNode(
+    static func drawNode(
         _ node: ChronoNode,
         isDark: Bool,
         previewTime: TimeInterval,
         cg: CGContext,
         imageCache: PreviewImageCache,
-        registerHotspot: ((ChronoNode.LinkButtonNode, CGRect) -> Bool)? = nil
+        registerHotspot: HotspotRegistration? = nil
     ) {
         switch node {
         case .roundedRect(let n):
@@ -482,6 +559,7 @@ public enum ChronoVectorRenderer {
             let rect = CGRect(x: glass.x, y: glass.y, width: glass.width, height: glass.height)
             let r = min(CGFloat(glass.cornerRadius), min(rect.width, rect.height) * 0.5)
             let path = CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil)
+            drawBackdrop(glass, in: rect, path: path, cg: cg)
             cg.saveGState()
             cg.setFillColor(glass.tint.cgColor(isDark: isDark))
             cg.addPath(path)
@@ -513,11 +591,12 @@ public enum ChronoVectorRenderer {
 
             if let sa = g.scaleAnimation {
                 let p = animProgress(time: previewTime, duration: sa.duration, delay: sa.delay, easeInOut: sa.easeInOut, autoreverses: sa.autoreverses)
-                let s = CGFloat(sa.fromScale + (sa.toScale - sa.fromScale) * p)
+                let sx = CGFloat(sa.resolvedFromScaleX + (sa.resolvedToScaleX - sa.resolvedFromScaleX) * p)
+                let sy = CGFloat(sa.resolvedFromScaleY + (sa.resolvedToScaleY - sa.resolvedFromScaleY) * p)
                 let ax = CGFloat(g.width * sa.anchorX)
                 let ay = CGFloat(g.height * sa.anchorY)
                 cg.translateBy(x: ax, y: ay)
-                cg.scaleBy(x: s, y: s)
+                cg.scaleBy(x: sx, y: sy)
                 cg.translateBy(x: -ax, y: -ay)
             }
 
@@ -531,17 +610,19 @@ public enum ChronoVectorRenderer {
                 cg.translateBy(x: -ax, y: -ay)
             }
 
-            if let cr = g.clipCornerRadius, cr > 0.1 {
-                let clipRect = CGRect(x: 0, y: 0, width: g.width, height: g.height)
-                let r = min(CGFloat(cr), min(clipRect.width, clipRect.height) * 0.5)
-                cg.addPath(CGPath(roundedRect: clipRect, cornerWidth: r, cornerHeight: r, transform: nil))
-                cg.clip()
-            } else if g.clipToBounds == true {
-                cg.clip(to: CGRect(x: 0, y: 0, width: g.width, height: g.height))
+            if g.opacityAnimation != nil {
+                cg.beginTransparencyLayer(auxiliaryInfo: nil)
             }
-
-            for child in g.children {
-                drawNode(child, isDark: isDark, previewTime: previewTime, cg: cg, imageCache: imageCache, registerHotspot: registerHotspot)
+            if g.hasOpticalEffects {
+                drawOpticalGroup(g, isDark: isDark, previewTime: previewTime, cg: cg, imageCache: imageCache, registerHotspot: registerHotspot)
+            } else {
+                clipToGroup(g, cg: cg)
+                for child in g.children {
+                    drawNode(child, isDark: isDark, previewTime: previewTime, cg: cg, imageCache: imageCache, registerHotspot: registerHotspot)
+                }
+            }
+            if g.opacityAnimation != nil {
+                cg.endTransparencyLayer()
             }
             cg.restoreGState()
 

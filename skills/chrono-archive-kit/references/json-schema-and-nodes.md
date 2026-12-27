@@ -46,7 +46,17 @@ Use this reference when generating, validating, or debugging `ChronoDocument` JS
       "smallNodes": null,
       "largeNodes": null
     }
-  ]
+  ],
+  "liveActivity": {
+    "keyColor": "#10B981",
+    "activityURL": "myapp://activity/{{id}}",
+    "banner": { "width": 374, "height": 144, "background": null, "nodes": [] },
+    "small": null,
+    "expanded": { "width": 374, "height": 148, "nodes": [] },
+    "compactLeading": { "width": 64, "height": 36.67, "nodes": [] },
+    "compactTrailing": { "width": 56, "height": 36.67, "nodes": [] },
+    "minimal": { "width": 36, "height": 36.67, "nodes": [] }
+  }
 }
 ```
 
@@ -54,6 +64,11 @@ Use this reference when generating, validating, or debugging `ChronoDocument` JS
   - `nodes` (default medium canvas): `338 × 158` (`designWidth` × `designHeight`, keep safe content inside `14...324` X and `12...146` Y).
   - `smallNodes` (optional `systemSmall` override): `158 × 158` basis.
   - `largeNodes` (optional `systemLarge` override): `338 × 354` basis.
+  - `liveActivity` (optional `ChronoLiveActivitySpec` for `.activity-archive` Lock Screen & Dynamic Island surfaces; omit to auto-derive from `entries[0]`):
+    - `banner` (JSON alias `lockScreen`): `374 × 144` basis (`height` customizable, e.g. `136...160`).
+    - `small` (JSON alias `supplementalSmall`, Watch / StandBy Smart Stack): `158 × 74` basis.
+    - `expanded` (Dynamic Island Expanded): `374 × 148` basis — keep `x: 124...250, y: 0...40` clear of the top-center TrueDepth camera cutout!
+    - `compactLeading`: `64 × 36.67` basis; `compactTrailing`: `56 × 36.67` basis; `minimal`: `36 × 36.67` basis (Dynamic Island always renders on a pure black dark-mode capsule).
 - **Resilient decoding**: Top-level `"nodes": [...]` without `"entries"` is also accepted by `ChronoDocument.init(from:)` and automatically wrapped into a single `main` entry.
 
 ---
@@ -199,9 +214,13 @@ Compiles to a coordinate-targeted `SwiftUI.ArchivableLinkModifier` hotspot (`Dis
   "background": "#10B981",
   "foreground": "#022C22",
   "borderColor": null,
-  "url": "myapp://mutate?id={{id}}&key=pomodoros&delta=1"
+  "url": "myapp://mutate?id={{id}}&key=pomodoros&delta=1",
+  "pressScale": 0.94,
+  "appIntent": "CompletePomodoroIntent"
 }
 ```
+- `pressScale` (optional): scale while the button is pressed. Values that are not positive, or equal to `1`, disable it.
+- `appIntent` (optional): type name of an intent the widget seeds with `ChronoIntentSeedButton`. It runs without opening the app. When no seeded intent matches, the button opens `url` instead, so always provide one.
 
 ### 3.10 `backdropGlass` (alias: `backdrop`)
 Compiles to a live `CABackdropLayer` (`DisplayList.Content` Tag `11`) refracting any static or animated layers placed earlier in `nodes`.
@@ -282,7 +301,7 @@ Supported node "type" values in entries[0].nodes:
 - "progressBar": {x, y, width, height, progress, stateKey?, maxValue?, trackColor, fillColor}
 - "ringGauge": {cx, cy, radius, lineWidth, progress, stateKey?, maxValue?, trackColor, strokeColor, valueText?, labelText?, textColor?}
 - "sparkline": {x, y, width, height, values, style ("bars"|"line"), color}
-- "linkButton": {x, y, width, height, cornerRadius, label, icon?, fontSize, background, foreground, url}
+- "linkButton": {x, y, width, height, cornerRadius, label, icon?, fontSize, background, foreground, url, pressScale?}
 - "backdropGlass": {x, y, width, height, cornerRadius, blurRadius, blurIsOpaque, blurDither, saturation, tint, borderColor?}
 - "effectGroup": {x, y, width, height, clipCornerRadius?, compositingGroup?, blurRadius?, blurIsOpaque?, blurDither?, variableBlur?: {radius, direction, isOpaque, dither}, alphaThreshold?: {threshold, color}, rotation3D?: {angleDegrees, axisX, axisY, axisZ, perspective}, offsetAnimation?: {fromX, fromY, toX, toY, duration, easeInOut, autoreverses, repeatForever, delay}, scaleAnimation?: {fromScale, toScale, anchorX, anchorY, duration, easeInOut, autoreverses, repeatForever, delay}, rotationAnimation?: {fromDegrees, toDegrees, anchorX, anchorY, duration, easeInOut, autoreverses, repeatForever, delay}, opacityAnimation?: {fromOpacity, toOpacity, duration, easeInOut, autoreverses, repeatForever, delay}, children: [...]}
 IMPORTANT: Inside "effectGroup", every child's x/y or cx/cy MUST be local to (0,0) of that effectGroup, not the 338x158 canvas. Place animated background shapes BEFORE "backdropGlass", and place text/"linkButton" AFTER "backdropGlass".

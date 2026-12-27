@@ -1,6 +1,7 @@
 import ChronoArchiveCore
 #if canImport(Darwin)
 import ChronoArchiveKit
+import ChronoArchiveSamples
 import CoreGraphics
 #endif
 import Foundation
@@ -83,20 +84,20 @@ struct ChronoOpenSwiftUIInteropTests {
     }
 
     #if CHRONOARCHIVEKIT_OPENSWIFTUI && canImport(OpenSwiftUI)
-    @Test("All 5 FX showcase archives decode and render through OpenSwiftUI._ArchivedViewStates (#1334)")
+    @Test("Sample archives decode and render through OpenSwiftUI._ArchivedViewStates (#1334)")
     @MainActor
-    func allFXPresetsDecodeAndRenderThroughOpenSwiftUI() throws {
+    func samplesDecodeAndRenderThroughOpenSwiftUI() throws {
         guard #available(iOS 18.0, macOS 15.0, visionOS 2.0, *) else { return }
 
-        for preset in ChronoFXPresets.allPresets() {
+        for sample in ChronoSample.all() {
             let report = try ChronoArchiveCompiler.compile(
-                document: preset.document,
+                document: sample.document,
                 request: .init(targetSize: CGSize(width: 338, height: 158), family: .systemMedium)
             )
 
             let diagnostics = try ChronoOpenSwiftUIPlayer.inspectStates(in: report.archiveData)
             #expect(diagnostics.count == 2)
-            #expect(diagnostics[0].containsInteractiveControls)
+            #expect(diagnostics[0].containsInteractiveControls == (report.interactiveHotspotCount > 0))
             #expect(abs(diagnostics[0].size.width - 338) < 0.01)
             #expect(abs(diagnostics[0].size.height - 158) < 0.01)
 
@@ -108,6 +109,35 @@ struct ChronoOpenSwiftUIInteropTests {
             )
             #expect(cgImage.width == 676)
             #expect(cgImage.height == 316)
+        }
+    }
+
+    @Test("Compiled Live Activity .activity-archive decodes and renders all Lock Screen and Dynamic Island surfaces via OpenSwiftUI")
+    @MainActor
+    func liveActivityArchivesDecodeAndRenderThroughOpenSwiftUI() throws {
+        guard #available(iOS 18.0, macOS 15.0, visionOS 2.0, *) else { return }
+
+        for sample in [ChronoSample.nowPlaying(), ChronoSample.pushUps()] {
+            let report = try ChronoArchiveCompiler.compileLiveActivity(document: sample.document)
+            #expect(report.stateCount == 6)
+
+            let diagnostics = try ChronoOpenSwiftUIPlayer.inspectStates(in: report.archiveData)
+            #expect(diagnostics.count == 6)
+            // State 0 & 1: Lock Screen Banner, State 2: Expanded Island (both carry interactive button in Now Playing & Push-Ups)
+            #expect(diagnostics[0].containsInteractiveControls)
+            #expect(diagnostics[2].containsInteractiveControls)
+
+            for stateIndex in 0..<diagnostics.count {
+                let expectedSize = diagnostics[stateIndex].size
+                let cgImage = try ChronoOpenSwiftUIPlayer.renderCGImage(
+                    from: report.archiveData,
+                    stateIndex: stateIndex,
+                    isDarkAppearance: true,
+                    scale: 2.0
+                )
+                #expect(abs(Double(cgImage.width) - Double(expectedSize.width * 2.0)) <= 2.0)
+                #expect(abs(Double(cgImage.height) - Double(expectedSize.height * 2.0)) <= 2.0)
+            }
         }
     }
     #endif

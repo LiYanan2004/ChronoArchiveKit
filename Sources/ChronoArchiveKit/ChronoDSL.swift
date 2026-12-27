@@ -76,6 +76,7 @@ extension ChronoDocument {
         background: ChronoGradient? = nil,
         hasTransparentBackground: Bool? = nil,
         variables: [String: Int] = [:],
+        liveActivity: ChronoLiveActivitySpec? = nil,
         @ChronoNodeBuilder content: () -> [ChronoNode]
     ) {
         self.init(
@@ -89,7 +90,8 @@ extension ChronoDocument {
             background: background,
             hasTransparentBackground: hasTransparentBackground,
             variables: variables,
-            entries: [ChronoTimelineEntry(nodes: content())]
+            entries: [ChronoTimelineEntry(nodes: content())],
+            liveActivity: liveActivity
         )
     }
 
@@ -105,6 +107,7 @@ extension ChronoDocument {
         background: ChronoGradient? = nil,
         hasTransparentBackground: Bool? = nil,
         variables: [String: Int] = [:],
+        liveActivity: ChronoLiveActivitySpec? = nil,
         @ChronoTimelineBuilder entries: () -> [ChronoTimelineEntry]
     ) {
         self.init(
@@ -118,7 +121,24 @@ extension ChronoDocument {
             background: background,
             hasTransparentBackground: hasTransparentBackground,
             variables: variables,
-            entries: entries()
+            entries: entries(),
+            liveActivity: liveActivity
+        )
+    }
+}
+
+extension ChronoLiveActivitySurfaceSpec {
+    public init(
+        width: Double? = nil,
+        height: Double? = nil,
+        background: ChronoGradient? = nil,
+        @ChronoNodeBuilder content: () -> [ChronoNode]
+    ) {
+        self.init(
+            width: width,
+            height: height,
+            background: background,
+            nodes: content()
         )
     }
 }
@@ -214,5 +234,26 @@ extension ChronoNode {
             opacityAnimation: opacityAnimation,
             children: children()
         ))
+    }
+}
+
+// MARK: - Animation Shorthands
+
+extension ChronoNode.RotationAnimSpec {
+    /// A constant-speed clockwise rotation that never stops.
+    public static func spin(period: Double) -> Self {
+        Self(fromDegrees: 0, toDegrees: 360, duration: period, easeInOut: false, autoreverses: false)
+    }
+}
+
+extension ChronoNode.OffsetAnimSpec {
+    /// Drifts back and forth between two offsets.
+    public static func drift(from: CGPoint, to: CGPoint, duration: Double) -> Self {
+        Self(fromX: from.x, fromY: from.y, toX: to.x, toY: to.y, duration: duration)
+    }
+
+    /// Travels from the resting position to `offset`, then restarts.
+    public static func sweep(to offset: CGPoint, duration: Double) -> Self {
+        Self(toX: offset.x, toY: offset.y, duration: duration, autoreverses: false)
     }
 }

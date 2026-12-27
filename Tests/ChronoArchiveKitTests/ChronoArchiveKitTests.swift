@@ -2,6 +2,7 @@ import ChronoArchiveCore
 #if canImport(Darwin)
 import ChronoArchiveExtension
 @testable import ChronoArchiveKit
+import ChronoArchiveSamples
 import CoreGraphics
 #endif
 import Foundation
@@ -251,7 +252,177 @@ struct ChronoArchiveKitTests {
         #expect(opaqueVarBlurFields.first(where: { $0.tag == 3 })?.value == .varint(1))
     }
 
-    // MARK: - 3. Universal CHSWidget Kind & Template Metadata Extraction
+    // MARK: - 3. Live Activity (.activity-archive) Composite Metadata Extraction (Apple + Linux)
+
+    @Test("Live Activity template extractor parses 72-state CompositeViewStates JSON and preserves system tokens on splice")
+    func liveActivityTemplateExtractorParsesAndSplices72StateCompositeMetadata() throws {
+        let writer = ChronoArchiveWriter()
+        let bannerState = DisplayListArchiveBuilder.encodeState(size: CGSize(width: 370, height: 144), rootItems: [])
+        let expandedState = DisplayListArchiveBuilder.encodeState(size: CGSize(width: 370, height: 156), rootItems: [])
+        let compactLeadState = DisplayListArchiveBuilder.encodeState(size: CGSize(width: 62, height: 36.6667), rootItems: [])
+        let compactTrailState = DisplayListArchiveBuilder.encodeState(size: CGSize(width: 54, height: 36.6667), rootItems: [])
+        let minimalState = DisplayListArchiveBuilder.encodeState(size: CGSize(width: 36, height: 36.6667), rootItems: [])
+
+        let bannerIdx = writer.addAttachment(bannerState)
+        let expandedIdx = writer.addAttachment(expandedState)
+        let leadIdx = writer.addAttachment(compactLeadState)
+        let trailIdx = writer.addAttachment(compactTrailState)
+        let minIdx = writer.addAttachment(minimalState)
+
+        // Build alternating-array viewEntryMetadataByViewIndex for 24 left states
+        var leftArray: [Any] = []
+        for idx in 0..<24 {
+            leftArray.append(idx)
+            leftArray.append([
+                "archivedFamily": 1,
+                "containsPrivacyRedactions": false,
+                "customSystemToken": "keep-left-\(idx)",
+                "metrics": [
+                    "bounds": [[0.0, 0.0], [370.0, 144.0]],
+                    "cornerRadius": 23.5,
+                ],
+            ] as [String: Any])
+        }
+
+        // Build dictionary viewEntryMetadataByViewIndex for 48 right states (4 Jindo slots × 12 perms)
+        var rightDict: [String: Any] = [:]
+        let slotSizes: [(Double, Double, Double)] = [
+            (370.0, 156.0, 48.0),
+            (62.0, 36.6667, 18.3333),
+            (54.0, 36.6667, 18.3333),
+            (36.0, 36.6667, 18.3333),
+        ]
+        for slot in 0..<4 {
+            let (w, h, cr) = slotSizes[slot]
+            for perm in 0..<12 {
+                let localIdx = slot * 12 + perm
+                rightDict["\(localIdx)"] = [
+                    "archivedFamily": 1,
+                    "containsPrivacyRedactions": false,
+                    "metrics": [
+                        "bounds": [[0.0, 0.0], [w, h]],
+                        "cornerRadius": cr,
+                    ],
+                ] as [String: Any]
+            }
+        }
+
+        let compositeRoot: [String: Any] = [
+            "payloadID": "NowPlayingPayload",
+            "isAlerting": true,
+            "isChatty": false,
+            "startViewIndexForRight": 24,
+            "left": [
+                "id": "E621E1F8-C36C-495A-93FC-0C247A3E6E5F",
+                "archivedFamily": 1,
+                "viewTags": [["listItem": [String: Any]()]],
+                "environment": [
+                    "_widgetDisplayProperties": [["colorGamut": 0, "scale": 3.0]],
+                    "colorScheme": ["light", "dark"],
+                    "isLuminanceReduced": [["rawValue": true], ["rawValue": false]],
+                    "redactionReasons": [0, 2, 1],
+                    "widgetRenderScheme": [
+                        ["backgroundViewPolicy": 0, "renderingMode": ["mode": 0]],
+                        ["backgroundViewPolicy": 1, "renderingMode": ["mode": 2]],
+                    ],
+                ],
+                "viewEntryMetadataByViewIndex": leftArray,
+            ],
+            "right": [
+                "environment": [
+                    "colorScheme": ["dark"],
+                    "isLuminanceReduced": [["rawValue": true], ["rawValue": false]],
+                    "redactionReasons": [0, 2, 1],
+                    "widgetRenderScheme": [
+                        ["backgroundViewPolicy": 0, "renderingMode": ["mode": 0]],
+                        ["backgroundViewPolicy": 1, "renderingMode": ["mode": 2]],
+                    ],
+                ],
+                "viewEntryMetadataByViewIndex": rightDict,
+                "widgetURL": "chronoarchive://activity/template",
+            ],
+        ]
+
+        let auxJSON = try JSONSerialization.data(withJSONObject: compositeRoot, options: [.sortedKeys])
+        let auxAttIdx = writer.addAttachment(auxJSON, deduplicate: false)
+
+        let stateAttachments =
+            Array(repeating: bannerIdx, count: 24)
+            + Array(repeating: expandedIdx, count: 12)
+            + Array(repeating: leadIdx, count: 12)
+            + Array(repeating: trailIdx, count: 12)
+            + Array(repeating: minIdx, count: 12)
+        let meta = ChronoArchiveMetadata(majorVersion: 13, stateAttachments: stateAttachments, dataAttachment: auxAttIdx)
+        _ = writer.addAttachment(try JSONEncoder().encode(meta), deduplicate: false)
+        let archiveData = try writer.finalize()
+
+        #expect(ChronoLiveActivityTemplateExtractor.isLiveActivityArchive(archiveData))
+        #expect(!ChronoLiveActivityTemplateExtractor.isLiveActivityArchive(Data([0x01, 0x02])))
+
+        let extracted = try #require(ChronoLiveActivityTemplateExtractor.extract(from: archiveData))
+        #expect(extracted.activityID == "E621E1F8-C36C-495A-93FC-0C247A3E6E5F")
+        #expect(extracted.payloadID == "NowPlayingPayload")
+        #expect(extracted.isAlerting)
+        #expect(!extracted.isChatty)
+        #expect(extracted.startViewIndexForRight == 24)
+        #expect(extracted.hasDynamicIsland)
+        #expect(extracted.leftPermutations.count == 24)
+        #expect(extracted.rightPermutations.count == 12)
+        #expect(extracted.leftPermutations.filter(\.isDark).count == 12)
+        #expect(extracted.leftPermutations.filter(\.drawsBackground).count == 12)
+        #expect(extracted.leftPermutations.filter(\.isPrivacyRedacted).count == 8)
+        #expect(extracted.leftPermutations.filter(\.isPlaceholderRedacted).count == 8)
+        #expect(extracted.rightPermutations.filter(\.isDark).count == 12)
+        #expect(abs((extracted.surfaceSizes[.lockScreenBanner]?.width ?? 0) - 370) < 0.01)
+        #expect(abs((extracted.surfaceSizes[.dynamicIslandExpanded]?.height ?? 0) - 156) < 0.01)
+        #expect(abs((extracted.surfaceSizes[.dynamicIslandCompactLeading]?.width ?? 0) - 62) < 0.01)
+        #expect(abs((extracted.surfaceSizes[.dynamicIslandCompactTrailing]?.width ?? 0) - 54) < 0.01)
+        #expect(abs((extracted.surfaceSizes[.dynamicIslandMinimal]?.width ?? 0) - 36) < 0.01)
+        #expect(extracted.jindoWidgetURL == "chronoarchive://activity/template")
+
+        let spliced = try ChronoLiveActivityTemplateExtractor.buildCompositeMetadataJSON(
+            templateAuxiliaryJSON: extracted.auxiliaryJSON,
+            activityID: extracted.activityID ?? "fallback",
+            payloadID: extracted.payloadID,
+            isAlerting: extracted.isAlerting,
+            isChatty: extracted.isChatty,
+            archivedFamily: 1,
+            leftStateCount: 24,
+            leftSize: CGSize(width: 370, height: 152),
+            leftCornerRadius: 23.5,
+            leftContainsPrivacy: false,
+            leftBackgroundTintRGBA: nil,
+            hasDynamicIsland: true,
+            rightPermutationsCount: 12,
+            jindoSizes: [
+                .dynamicIslandExpanded: CGSize(width: 370, height: 148),
+                .dynamicIslandCompactLeading: CGSize(width: 64, height: 36.6667),
+                .dynamicIslandCompactTrailing: CGSize(width: 56, height: 36.6667),
+                .dynamicIslandMinimal: CGSize(width: 36, height: 36.6667),
+            ],
+            jindoCornerRadii: extracted.surfaceCornerRadii,
+            jindoContainsPrivacy: [:],
+            jindoWidgetURL: "chronoarchive://open?widgetId=now-playing",
+            jindoKeyColorRGBA: [0.06, 0.72, 0.50, 1.0]
+        )
+
+        let splicedObj = try #require(try JSONSerialization.jsonObject(with: spliced) as? [String: Any])
+        let splicedLeft = try #require(splicedObj["left"] as? [String: Any])
+        // Alternating-array layout and system environment tokens are preserved
+        let splicedLeftArray = try #require(splicedLeft["viewEntryMetadataByViewIndex"] as? [Any])
+        #expect(splicedLeftArray.count == 48)
+        let firstLeftEntry = try #require(splicedLeftArray[1] as? [String: Any])
+        #expect(firstLeftEntry["customSystemToken"] as? String == "keep-left-0")
+        let splicedLeftEnv = try #require(splicedLeft["environment"] as? [String: Any])
+        #expect(splicedLeftEnv["_widgetDisplayProperties"] != nil)
+
+        let splicedRight = try #require(splicedObj["right"] as? [String: Any])
+        #expect(splicedRight["widgetURL"] as? String == "chronoarchive://open?widgetId=now-playing")
+        let keyColor = try #require((splicedRight["keyColor"] as? [String: Any])?["resolved"] as? [Double])
+        #expect(keyColor.count == 4)
+    }
+
+    // MARK: - 4. Universal CHSWidget Kind & Template Metadata Extraction
 
     #if canImport(Darwin)
     @objc(CAKTestWidgetStub)
@@ -294,6 +465,35 @@ struct ChronoArchiveKitTests {
         }
     }
 
+    private static func interactivePressDeck(
+        intentIdentifier: String = "IncrementChronoCounterIntent"
+    ) -> ChronoDocument {
+        let openURL = "chronoarchive://open?widgetId=interactive-press"
+        func button(
+            _ label: String, x: Double, y: Double, link: String? = nil, scale: Double? = 0.98, small: Bool = false
+        ) -> ChronoNode {
+            .linkButton(.init(
+                x: x, y: y, width: small ? 134 : 153, height: 63, label: label,
+                url: link.map { "\(openURL)&button=\($0)" } ?? "chronoarchive://mutate?widgetId=interactive-press&key=count&delta=1",
+                pressScale: scale, appIntent: link == nil ? intentIdentifier : nil
+            ))
+        }
+        return ChronoDocument(id: "interactive-press", title: "Interactive Press", variables: ["count": 0]) {
+            ChronoTimelineEntry(
+                medium: {
+                    button("Static Link", x: 12, y: 12, link: "static", scale: nil)
+                    button("Link 98%", x: 173, y: 12, link: "link98")
+                    button("Intent 98% · {{count}}", x: 12, y: 83)
+                    button("Link 90%", x: 173, y: 83, link: "link90", scale: 0.90)
+                },
+                small: {
+                    button("Link 98%", x: 12, y: 12, link: "link98", small: true)
+                    button("Intent · {{count}}", x: 12, y: 83, small: true)
+                }
+            )
+        }
+    }
+
     @Test("Intent matching preserves declaration order, enabled state and modifier fields")
     func templateAppIntentExtractionAndInteractiveDeckCompilation() throws {
         let writer = ChronoArchiveWriter()
@@ -325,7 +525,7 @@ struct ChronoArchiveKitTests {
         let template = try #require(ChronoTemplateExtractor.extract(from: writer.finalize()))
         #expect(template.appIntents.map(\.identifier) == [nil, identifier, identifier])
 
-        let document = ChronoFXPresets.interactivePressDeck().document
+        let document = Self.interactivePressDeck()
         let report = try ChronoArchiveCompiler.compile(document: document, request: .matching(template: template))
         #expect(report.interactiveHotspotCount == 4)
         #expect(report.unmatchedAppIntentCount == 0)
@@ -338,13 +538,22 @@ struct ChronoArchiveKitTests {
         #expect(modifier["isEnabled"] as? Bool == true)
         #expect(modifier["token"] as? String == "kept")
 
-        let unknown = ChronoFXPresets.interactivePressDeck(intentIdentifier: "Unknown").document
+        let unknown = Self.interactivePressDeck(intentIdentifier: "Unknown")
         let fallback = try ChronoArchiveCompiler.compile(document: unknown, request: .init(
             targetSize: ChronoWidgetFamily.systemSmall.defaultPointSize, templateAppIntents: template.appIntents
         ))
         #expect(fallback.interactiveHotspotCount == 2)
         #expect(fallback.unmatchedAppIntentCount == 1)
         #expect(ChronoTemplateExtractor.extractAppIntents(from: fallback.archiveData).isEmpty)
+
+        // Only a type name selects an intent, so malformed JSON can't trigger an arbitrary one.
+        for name in ["", "*", "0", "ChronoCounterIntent"] {
+            let report = try ChronoArchiveCompiler.compile(
+                document: Self.interactivePressDeck(intentIdentifier: name),
+                request: .matching(template: template)
+            )
+            #expect(report.unmatchedAppIntentCount == 1)
+        }
     }
 
     @Test("Only meaningful scales create a pressed state")
@@ -386,6 +595,19 @@ struct ChronoArchiveKitTests {
         }
     }
 
+    @Test("Buttons inside optically filtered groups keep their canvas position", arguments: [0.0, 6.0])
+    func hotspotsInsideFilteredGroups(blurRadius: Double) {
+        let document = ChronoDocument(title: "Filtered") {
+            ChronoNode.effectGroup(x: 100, y: 20, width: 160, height: 100, clipCornerRadius: 12, blurRadius: blurRadius) {
+                ChronoNode.linkButton(.init(x: 10, y: 30, width: 80, height: 40, label: "Tap", url: "app://tap"))
+            }
+        }
+        let frame = ChronoVectorRenderer.renderCompositePreview(document: document, isDark: false).hotspots.first?.frame
+        #expect(abs((frame?.minX ?? 0) - 110) < 0.01)
+        #expect(abs((frame?.minY ?? 0) - 50) < 0.01)
+        #expect(abs((frame?.width ?? 0) - 80) < 0.01)
+    }
+
     @Test("ChronoTemplateExtractor recovers arbitrary CHSWidget kind from NSKeyedArchiver auxiliary plist")
     func universalKeyedArchiverWidgetKindExtraction() throws {
         let stub = TestWidgetStub(kind: "com.acme.weather.radar-slot", family: ChronoWidgetFamily.systemLarge.rawValue)
@@ -416,12 +638,12 @@ struct ChronoArchiveKitTests {
         ])
     }
 
-    // MARK: - 4. End-to-End Presets, Swift DSL, JSON Round-Trip & Live Frame Motion
+    // MARK: - 5. End-to-End Samples, Swift DSL, JSON Round-Trip & Live Frame Motion
 
-    @Test("All 5 FX showcase presets compile valid archives across Small, Medium, and Large sizes")
-    func compileAllShowcasePresets() throws {
-        let presets = ChronoFXPresets.allPresets()
-        #expect(presets.count == 5)
+    @Test("Samples compile valid archives across Small, Medium, and Large sizes")
+    func compileAllSamples() throws {
+        let samples = ChronoSample.all()
+        #expect(Set(samples.map(\.id)).count == samples.count)
 
         let sizes: [CGSize] = [
             ChronoWidgetFamily.systemSmall.defaultPointSize,
@@ -429,24 +651,20 @@ struct ChronoArchiveKitTests {
             ChronoWidgetFamily.systemLarge.defaultPointSize,
         ]
 
-        for preset in presets {
-            if preset.id != "fx-interactive-press" {
-                #expect(ChronoVectorRenderer.hasAnimatedEffects(preset.document))
-            }
+        for sample in samples {
 
             // Verify JSON Codable round-trip
-            let json = try JSONEncoder().encode(preset.document)
+            let json = try JSONEncoder().encode(sample.document)
             let decoded = try JSONDecoder().decode(ChronoDocument.self, from: json)
-            #expect(decoded == preset.document)
+            #expect(decoded == sample.document)
 
             for size in sizes {
                 let request = ChronoArchiveCompiler.CompileRequest(
                     targetSize: size,
                     widgetKind: "org.openswiftuiproject.openswiftui.chronoarchivekit.test"
                 )
-                let report = try ChronoArchiveCompiler.compile(document: preset.document, request: request)
+                let report = try ChronoArchiveCompiler.compile(document: sample.document, request: request)
                 #expect(report.stateCount == 2)
-                #expect(report.interactiveHotspotCount >= 1)
                 #expect(report.archiveData.count < 1_500_000)
 
                 let reader = try ChronoArchiveReader(data: report.archiveData)
@@ -468,15 +686,15 @@ struct ChronoArchiveKitTests {
 
     @Test("Animated preview renderer evaluates distinct frames across timestamps")
     func animatedPreviewProducesDistinctFrames() throws {
-        let vinyl = ChronoFXPresets.vinylSpinAndAura().document
+        let document = ChronoSample.nowPlaying().document
         let frame0 = ChronoVectorRenderer.renderCompositePreview(
-            document: vinyl,
+            document: document,
             family: .systemMedium,
             isDark: true,
             previewTime: 0.1
         )
         let frame1 = ChronoVectorRenderer.renderCompositePreview(
-            document: vinyl,
+            document: document,
             family: .systemMedium,
             isDark: true,
             previewTime: 1.05
@@ -553,17 +771,281 @@ struct ChronoArchiveKitTests {
         #expect(innerBlurFields.first(where: { $0.tag == 2 })?.value == .varint(1))
         #expect(innerBlurFields.first(where: { $0.tag == 3 })?.value == .varint(1))
     }
+
+    @Test("Preview applies alpha-threshold tint instead of drawing the raw white shapes")
+    func previewAppliesOpticalFilters() throws {
+        let document = ChronoDocument(title: "Threshold", background: ChronoGradient(colors: ["#000000", "#000000"])) {
+            ChronoNode.effectGroup(
+                x: 0, y: 0, width: 338, height: 158,
+                blurRadius: 4,
+                alphaThreshold: .init(threshold: 0.5, color: "#FF0000")
+            ) {
+                ChronoNode.circle(.init(cx: 169, cy: 79, radius: 40, fill: "#FFFFFF"))
+            }
+        }
+        let image = try #require(ChronoVectorRenderer.renderCompositePreview(document: document, isDark: false).image)
+        let data = try #require(image.dataProvider?.data as Data?)
+        func pixel(x: Int, y: Int) -> [UInt8] {
+            let offset = y * image.bytesPerRow + x * 4
+            return Array(data[offset..<offset + 3])
+        }
+        #expect(pixel(x: 507, y: 237) == [255, 0, 0])
+        #expect(pixel(x: 30, y: 30) == [0, 0, 0])
+    }
+
+    @Test("Variable actions round-trip through their URL and only change the targeted document")
+    func variableActionRoundTrip() throws {
+        let action = ChronoVariableAction(documentID: "water & tea", key: "ml", delta: -250)
+        let url = try #require(URL(string: action.urlString(scheme: "myapp")))
+        #expect(url.scheme == "myapp")
+        #expect(ChronoVariableAction(url: url) == action)
+
+        var target = ChronoDocument(id: "water & tea", title: "", variables: ["ml": 1000], entries: [])
+        var other = ChronoDocument(id: "other", title: "", variables: ["ml": 1000], entries: [])
+        #expect(action.apply(to: &target))
+        #expect(!action.apply(to: &other))
+        #expect(target.variables["ml"] == 750)
+        #expect(other.variables["ml"] == 1000)
+
+        #expect(ChronoVariableAction(url: URL(string: "myapp://open?key=ml")!) == nil)
+        #expect(ChronoVariableAction(url: URL(string: "myapp://mutate?delta=1")!) == nil)
+    }
+
     @Test("ChronoArchiveExtensionRuntime stays uninstalled until explicitly invoked")
     func optInExtensionRuntimeBehavior() {
         #expect(!ChronoArchiveExtensionRuntime.isInstalled)
         #expect(!ChronoArchiveExtensionRuntime.hasActiveProvider)
+        #expect(!ChronoArchiveExtensionRuntime.isLiveActivityInstalled)
+        #expect(!ChronoArchiveExtensionRuntime.hasActiveLiveActivityProvider)
 
         let attached = ChronoArchiveExtensionRuntime.installDocumentProvider { _ in nil }
         #expect(attached == ChronoArchiveExtensionRuntime.isInstalled)
         #expect(ChronoArchiveExtensionRuntime.hasActiveProvider)
 
+        let activityAttached = ChronoArchiveExtensionRuntime.installLiveActivityProvider { _ in nil }
+        #expect(activityAttached == ChronoArchiveExtensionRuntime.isLiveActivityInstalled)
+        #expect(ChronoArchiveExtensionRuntime.hasActiveLiveActivityProvider)
+
         ChronoArchiveExtensionRuntime.uninstall()
+        ChronoArchiveExtensionRuntime.uninstallLiveActivityProvider()
         #expect(!ChronoArchiveExtensionRuntime.hasActiveProvider)
+        #expect(!ChronoArchiveExtensionRuntime.hasActiveLiveActivityProvider)
+    }
+
+    @Test("Live Activity compiler deduplicates 72 state slots, retargets seeded AppIntents, and handles auto-derived fallback layouts")
+    func compileLiveActivityEndToEndAndIntentRetargeting() throws {
+        // 1. Build a 72-state template .activity-archive carrying a seeded AddPushUpsIntent
+        let templateWriter = ChronoArchiveWriter()
+        let intentID = "ChronoArchiveKitExample.AddPushUpsIntent"
+        let lnActionData = try NSKeyedArchiver.archivedData(
+            withRootObject: TestLNActionStub(identifier: intentID),
+            requiringSecureCoding: true
+        )
+        let seedPlist = try PropertyListSerialization.data(
+            fromPropertyList: [[
+                "identity": ["value": UInt32(7)],
+                "size": [100.0, 34.0],
+                "modifier": [
+                    "action": ["lnAction": lnActionData],
+                    "isEnabled": true,
+                ],
+            ]],
+            format: .binary,
+            options: 0
+        )
+        let seedItem = DisplayListArchiveBuilder.encodeArchivableModifierItem(
+            factoryID: ChronoTemplateExtractor.archivableButtonAppIntentFactoryID,
+            bplistAttachmentIndex: templateWriter.addAttachment(seedPlist),
+            childItems: [],
+            frame: CGRect(x: 0, y: 0, width: 100, height: 34),
+            identity: 7
+        )
+        let bannerSeedState = templateWriter.addAttachment(
+            DisplayListArchiveBuilder.encodeState(size: CGSize(width: 374, height: 144), rootItems: [seedItem])
+        )
+        let emptyIslandState = templateWriter.addAttachment(
+            DisplayListArchiveBuilder.encodeState(size: CGSize(width: 374, height: 148), rootItems: [])
+        )
+
+        var leftPerms: [ChronoLiveActivityEnvironmentPermutation] = []
+        for dark in [false, true] {
+            for lum in [true, false] {
+                for redact in [0, 2, 1] {
+                    for bg in [true, false] {
+                        leftPerms.append(.init(
+                            isDark: dark,
+                            isLuminanceReduced: lum,
+                            redactionReasons: redact,
+                            drawsBackground: bg
+                        ))
+                    }
+                }
+            }
+        }
+        let rightPerms = leftPerms.filter(\.isDark)
+        #expect(leftPerms.count == 24)
+        #expect(rightPerms.count == 12)
+
+        let auxJSON = try ChronoLiveActivityTemplateExtractor.buildCompositeMetadataJSON(
+            templateAuxiliaryJSON: nil,
+            activityID: "11111111-2222-3333-4444-555555555555",
+            payloadID: "ChronoPublishedActivity",
+            isAlerting: false,
+            isChatty: false,
+            archivedFamily: 1,
+            leftStateCount: 24,
+            leftSize: CGSize(width: 374, height: 144),
+            leftCornerRadius: 23.5,
+            leftContainsPrivacy: false,
+            leftBackgroundTintRGBA: nil,
+            hasDynamicIsland: true,
+            rightPermutationsCount: 12,
+            jindoSizes: [:],
+            jindoCornerRadii: [:],
+            jindoContainsPrivacy: [:],
+            jindoWidgetURL: nil,
+            jindoKeyColorRGBA: nil
+        )
+        // Patch environment axes on auxJSON so extraction sees all 24 / 12 permutations
+        var rootObj = try #require(try JSONSerialization.jsonObject(with: auxJSON) as? [String: Any])
+        var leftObj = try #require(rootObj["left"] as? [String: Any])
+        leftObj["environment"] = [
+            "colorScheme": ["light", "dark"],
+            "isLuminanceReduced": [["rawValue": true], ["rawValue": false]],
+            "redactionReasons": [0, 2, 1],
+            "widgetRenderScheme": [
+                ["backgroundViewPolicy": 0, "renderingMode": ["mode": 0]],
+                ["backgroundViewPolicy": 1, "renderingMode": ["mode": 2]],
+            ],
+        ]
+        rootObj["left"] = leftObj
+        var rightObj = try #require(rootObj["right"] as? [String: Any])
+        rightObj["environment"] = [
+            "colorScheme": ["dark"],
+            "isLuminanceReduced": [["rawValue": true], ["rawValue": false]],
+            "redactionReasons": [0, 2, 1],
+            "widgetRenderScheme": [
+                ["backgroundViewPolicy": 0, "renderingMode": ["mode": 0]],
+                ["backgroundViewPolicy": 1, "renderingMode": ["mode": 2]],
+            ],
+        ]
+        rootObj["right"] = rightObj
+        let fullAuxIdx = templateWriter.addAttachment(
+            try JSONSerialization.data(withJSONObject: rootObj, options: [.sortedKeys]),
+            deduplicate: false
+        )
+        let templateStates = Array(repeating: bannerSeedState, count: 24) + Array(repeating: emptyIslandState, count: 48)
+        _ = templateWriter.addAttachment(
+            try JSONEncoder().encode(ChronoArchiveMetadata(stateAttachments: templateStates, dataAttachment: fullAuxIdx)),
+            deduplicate: false
+        )
+        let templateArchive = try templateWriter.finalize()
+        let template = try #require(ChronoLiveActivityTemplateExtractor.extract(from: templateArchive))
+        #expect(template.leftPermutations.count == 24)
+        #expect(template.rightPermutations.count == 12)
+        #expect(template.appIntents.map(\.identifier) == [intentID])
+
+        // 2. Compile Now Playing (60fps spinning vinyl + pulsing EQ bars) across all 72 states
+        let nowPlaying = ChronoSample.nowPlaying().document
+        let nowReport = try ChronoArchiveCompiler.compileLiveActivity(
+            document: nowPlaying,
+            request: .matching(template: template, document: nowPlaying)
+        )
+        #expect(nowReport.stateCount == 72)
+        #expect(ChronoArchiveReader.isValidArchive(nowReport.archiveData))
+        #expect(ChronoLiveActivityTemplateExtractor.isLiveActivityArchive(nowReport.archiveData))
+
+        let nowReader = try ChronoArchiveReader(data: nowReport.archiveData)
+        let nowMeta = try nowReader.decodeMetadata()
+        #expect(nowMeta.stateAttachments.count == 72)
+        // 24 left + 48 right states deduplicate to at most 12 unique state attachments!
+        #expect(Set(nowMeta.stateAttachments).count <= 12)
+
+        // 3. Compile Push-Ups and confirm AddPushUpsIntent retargets across Lock Screen & Expanded Island
+        let pushUps = ChronoSample.pushUps(appIntent: "AddPushUpsIntent").document
+        let pushReport = try ChronoArchiveCompiler.compileLiveActivity(
+            document: pushUps,
+            request: .matching(template: template, document: pushUps)
+        )
+        #expect(pushReport.stateCount == 72)
+        #expect(pushReport.interactiveHotspotCount >= 1)
+        #expect(pushReport.unmatchedAppIntentCount == 0)
+        let retargetedIntents = ChronoTemplateExtractor.extractAppIntents(from: pushReport.archiveData)
+        #expect(retargetedIntents.contains(where: { $0.identifier == intentID }))
+
+        // 4. Fallback layout synthesis for any document without explicit `liveActivity`
+        let fallbackDoc = ChronoSample.hydration().document
+        #expect(fallbackDoc.liveActivity == nil)
+        let fallbackReport = try ChronoArchiveCompiler.compileLiveActivity(document: fallbackDoc)
+        #expect(fallbackReport.stateCount == 6)
+        #expect(ChronoLiveActivityTemplateExtractor.isLiveActivityArchive(fallbackReport.archiveData))
+
+        // 5. Resilient JSON aliases (`lockScreen`, `supplementalSmall`, `designWidth`, non-uniform `scaleAnimation`)
+        let aliasJSON = Data(#"""
+        {
+          "id": "alias-test",
+          "title": "Alias Test",
+          "nodes": [],
+          "liveActivity": {
+            "keyColor": "#10B981",
+            "lockScreen": {
+              "designWidth": 374,
+              "designHeight": 150,
+              "nodes": [
+                {
+                  "type": "effectGroup",
+                  "x": 10, "y": 10, "width": 6, "height": 20,
+                  "scaleAnimation": { "fromScaleX": 1.0, "fromScaleY": 0.35, "toScaleX": 1.0, "toScaleY": 1.0, "duration": 0.6 },
+                  "children": []
+                }
+              ]
+            },
+            "supplementalSmall": { "width": 158, "height": 74, "nodes": [] }
+          }
+        }
+        """#.utf8)
+        let decodedAlias = try JSONDecoder().decode(ChronoDocument.self, from: aliasJSON)
+        #expect(decodedAlias.liveActivity?.banner?.height == 150)
+        #expect(decodedAlias.liveActivity?.small?.width == 158)
+        #expect(ChronoVectorRenderer.hasAnimatedEffects(decodedAlias))
+    }
+
+    @Test("Live Activity vector preview animates across timestamps for Lock Screen and Dynamic Island surfaces")
+    func liveActivityAnimatedPreviewProducesDistinctFrames() throws {
+        let document = ChronoSample.nowPlaying().document
+        let frame0 = ChronoVectorRenderer.renderLiveActivityPreview(
+            document: document,
+            surface: .dynamicIslandExpanded,
+            isDark: true,
+            previewTime: 0.05
+        )
+        let frame1 = ChronoVectorRenderer.renderLiveActivityPreview(
+            document: document,
+            surface: .dynamicIslandExpanded,
+            isDark: true,
+            previewTime: 0.50
+        )
+        let img0 = try #require(frame0.image)
+        let img1 = try #require(frame1.image)
+        #expect(frame0.hotspots.count == 1)
+        let bytes0 = try #require(img0.dataProvider?.data as Data?)
+        let bytes1 = try #require(img1.dataProvider?.data as Data?)
+        #expect(bytes0 != bytes1)
+
+        for surface in [
+            ChronoLiveActivitySurface.lockScreenBanner,
+            .dynamicIslandCompactLeading,
+            .dynamicIslandCompactTrailing,
+            .dynamicIslandMinimal,
+        ] {
+            let preview = ChronoVectorRenderer.renderLiveActivityPreview(
+                document: document,
+                surface: surface,
+                isDark: true,
+                previewTime: 0.2
+            )
+            #expect(preview.image != nil)
+        }
     }
 
     @Test("ChronoArchiveWriter streams file attachments with URL deduplication")

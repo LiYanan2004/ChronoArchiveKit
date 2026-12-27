@@ -6,6 +6,7 @@ actor PreviewFrameRenderer {
     struct Input: Equatable, Sendable {
         let document: ChronoDocument
         let canvasSize: CGSize
+        var liveActivitySurface: ChronoLiveActivitySurface?
         let isDark: Bool
         let pressedHotspotIndex: Int?
     }
@@ -20,6 +21,18 @@ actor PreviewFrameRenderer {
 
     func render(_ input: Input, at time: TimeInterval) -> Frame? {
         guard !Task.isCancelled else { return nil }
+        if let surface = input.liveActivitySurface {
+            let result = ChronoVectorRenderer.renderLiveActivityPreview(
+                document: input.document,
+                surface: surface,
+                targetSize: input.canvasSize,
+                isDark: input.isDark,
+                previewTime: time,
+                pressedHotspotIndex: input.pressedHotspotIndex,
+                imageCache: imageCache
+            )
+            return Frame(input: input, image: result.image, hotspots: result.hotspots)
+        }
         let result = ChronoVectorRenderer.renderCompositePreview(
             document: input.document,
             canvasSize: input.canvasSize,
