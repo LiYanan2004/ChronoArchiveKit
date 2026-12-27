@@ -3,12 +3,19 @@ import SwiftUI
 
 /// Edits a document as JSON, and only saves text that decodes to a widget with content.
 struct DocumentEditor: View {
-    let document: ChronoDocument
-    let onSave: (ChronoDocument) -> Void
+    let onSave: (_ edited: ChronoDocument, _ original: ChronoDocument) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var text = ""
+    // Fixed when the editor opens, so later widget taps can be told apart from edits.
+    @State private var document: ChronoDocument
+    @State private var text: String
     @State private var errorMessage: String?
+
+    init(document: ChronoDocument, onSave: @escaping (_ edited: ChronoDocument, _ original: ChronoDocument) -> Void) {
+        self.onSave = onSave
+        _document = State(initialValue: document)
+        _text = State(initialValue: Self.json(for: document))
+    }
 
     var body: some View {
         NavigationStack {
@@ -38,7 +45,6 @@ struct DocumentEditor: View {
                     }
                 }
                 .onChange(of: text) { errorMessage = nil }
-                .task { text = Self.json(for: document) }
         }
     }
 
@@ -51,7 +57,7 @@ struct DocumentEditor: View {
             }
             // The library looks documents up by id, so an edit can't change it.
             edited.id = document.id
-            onSave(edited)
+            onSave(edited, document)
             dismiss()
         } catch {
             errorMessage = Self.describe(error)

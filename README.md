@@ -245,6 +245,8 @@ let stateIndex = writer.addAttachment(stateBytes)
 | Progressive Optical Blur | `Effect` Tag `9/18` (`VariableBlurStyle`) | Alpha-masked `CAFilter.variableBlur` |
 | 3D Perspective Tilt | `Effect` Tag `22` (`_Rotation3DEffect.Data`) | Applies `CATransform3D` with `m34` foreshortening |
 | Interactive Tap Hotspots | `Effect` Tag `12` (`SwiftUI.ArchivableLinkModifier`) + Tag `10` (`Properties`) | Independent deep-link hit regions per button |
+| Button Press Feedback | Item Tag `5` (`states`) with a scaled `Effect` Tag `7` branch | Set `pressScale` on a `linkButton`; the host switches states on touch |
+| App Intent Buttons | `Effect` Tag `12` (`SwiftUI.ArchivableButtonAppIntentModifier`) | Runs the intent without opening the app. Seed it with `ChronoIntentSeedButton` and name it in `appIntent` |
 | Custom Metal Shaders | `Effect` Tag `9/17` (`RBShader`) | **Blocked by OS**: iOS 18.5 `RenderBox` rejects archived shader deserialization (`RBCodableError Code=-1`). Prefer `CAFilter` operators above. |
 
 ## Example App
