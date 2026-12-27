@@ -716,6 +716,7 @@ public enum ChronoArchiveCompiler {
         public var rightPermutations: [ChronoLiveActivityEnvironmentPermutation]
         public var surfaceSizes: [ChronoLiveActivitySurface: CGSize]
         public var surfaceCornerRadii: [ChronoLiveActivitySurface: Double]
+        fileprivate var stateLayouts: [ChronoLiveActivityStateLayout] = []
         public var templateAuxiliaryJSON: Data?
         public var templateAppIntents: [ChronoExtractedAppIntent]
         public var templateMetadata: ChronoArchiveMetadata?
@@ -782,7 +783,7 @@ public enum ChronoArchiveCompiler {
                     }
                 }
             }
-            return LiveActivityCompileRequest(
+            var request = LiveActivityCompileRequest(
                 activityID: template.activityID ?? UUID().uuidString,
                 payloadID: template.payloadID,
                 isAlerting: template.isAlerting,
@@ -797,6 +798,8 @@ public enum ChronoArchiveCompiler {
                 templateAppIntents: template.appIntents,
                 templateMetadata: template.archiveMetadata
             )
+            request.stateLayouts = template.stateLayouts
+            return request
         }
     }
 
@@ -811,6 +814,8 @@ public enum ChronoArchiveCompiler {
 
     private struct SurfaceCacheKey: Hashable {
         var surface: ChronoLiveActivitySurface
+        var width: CGFloat
+        var height: CGFloat
         var isDark: Bool
         var drawsBackground: Bool
     }
@@ -835,25 +840,25 @@ public enum ChronoArchiveCompiler {
             .replacingOccurrences(of: "{{id}}", with: document.id)
         let activityURL = URL(string: rawActivityURL)
 
-        func compileState(
-            surface: ChronoLiveActivitySurface,
-            isDark: Bool,
-            drawsBackground: Bool
-        ) throws -> Int {
-            let effectiveDark = surface.isDynamicIsland ? true : isDark
-            let key = SurfaceCacheKey(surface: surface, isDark: effectiveDark, drawsBackground: drawsBackground)
+        func compileState(_ layout: ChronoLiveActivityStateLayout) throws -> Int {
+            let surface = layout.surface
+            let effectiveDark = layout.isDark
+            let preferredSize = layout.size
+            let key = SurfaceCacheKey(
+                surface: surface, width: preferredSize.width, height: preferredSize.height,
+                isDark: effectiveDark, drawsBackground: layout.drawsBackground
+            )
             if let cached = stateCache[key] {
                 return cached
             }
 
-            let preferredSize = request.surfaceSizes[surface] ?? document.preferredPointSize(for: surface)
             let resolved = document.resolvedLiveActivitySurface(surface, targetSize: preferredSize)
-            resolvedSizes[surface] = resolved.size
+            if resolvedSizes[surface] == nil { resolvedSizes[surface] = resolved.size }
             resolvedRadii[surface] = request.surfaceCornerRadii[surface] ?? surface.defaultCornerRadius
 
             var hotspotCount = 0
             var unmatchedCount = 0
-            let shouldDrawBG = drawsBackground && (resolved.background != nil)
+            let shouldDrawBG = layout.drawsBackground && (resolved.background != nil)
             let contentItems = try compileDisplayListItems(
                 nodes: resolved.nodes,
                 canvasSize: resolved.size,
@@ -902,29 +907,19 @@ public enum ChronoArchiveCompiler {
             return attIdx
         }
 
-        // 1. Left states: Lock Screen Banner (archivedFamily == 1) or Supplemental Smart Stack (archivedFamily == 0)
         let leftSurface: ChronoLiveActivitySurface = (request.archivedFamily == 0) ? .supplementalSmall : .lockScreenBanner
-        for perm in request.leftPermutations {
-            let attIdx = try compileState(
-                surface: leftSurface,
-                isDark: perm.isDark,
-                drawsBackground: perm.drawsBackground
-            )
-            stateAttachmentIndices.append(attIdx)
-        }
-
-        // 2. Right states: 4 Dynamic Island JindoViewTag slots × rightPermutations
-        if request.hasDynamicIsland {
-            for jindoSurface in ChronoLiveActivitySurface.jindoSlotOrder {
-                for perm in request.rightPermutations {
-                    let attIdx = try compileState(
-                        surface: jindoSurface,
-                        isDark: true,
-                        drawsBackground: perm.drawsBackground
-                    )
-                    stateAttachmentIndices.append(attIdx)
+        if request.stateLayouts.isEmpty {
+            let surfaces = [leftSurface] + (request.hasDynamicIsland ? ChronoLiveActivitySurface.jindoSlotOrder : [])
+            for surface in surfaces {
+                let permutations = surface.isDynamicIsland ? request.rightPermutations : request.leftPermutations
+                let size = request.surfaceSizes[surface] ?? document.preferredPointSize(for: surface)
+                for environment in permutations {
+                    let layout = ChronoLiveActivityStateLayout(surface: surface, size: size, environment: environment)
+                    stateAttachmentIndices.append(try compileState(layout))
                 }
             }
+        } else {
+            stateAttachmentIndices = try request.stateLayouts.map(compileState)
         }
 
         let keyColorRGBA: [Double]? = document.liveActivity?.keyColor.map { col in
@@ -935,7 +930,8 @@ public enum ChronoArchiveCompiler {
         let leftSize = resolvedSizes[leftSurface] ?? document.preferredPointSize(for: leftSurface)
         let leftRadius = resolvedRadii[leftSurface] ?? leftSurface.defaultCornerRadius
 
-        let auxJSON = try ChronoLiveActivityTemplateExtractor.buildCompositeMetadataJSON(
+        let taggedMetadata = request.stateLayouts.isEmpty ? nil : request.templateAuxiliaryJSON
+        let auxJSON = try taggedMetadata ?? ChronoLiveActivityTemplateExtractor.buildCompositeMetadataJSON(
             templateAuxiliaryJSON: request.templateAuxiliaryJSON,
             activityID: request.activityID,
             payloadID: request.payloadID,

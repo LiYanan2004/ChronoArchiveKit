@@ -8,8 +8,10 @@
 #import <unistd.h>
 
 extern void objc_storeStrong(void *location, id _Nullable value);
+extern const char *_Nullable _protocol_getMethodTypeEncoding(Protocol *, SEL, BOOL, BOOL);
 
 typedef void (^CAKChronoXPCCompletion)(id _Nullable error);
+typedef void (^CAKActivityResultsCompletion)(NSArray * _Nullable results, NSError * _Nullable error);
 
 typedef void (*CAKGetTimelinesOriginalIMP)(id receiver,
                                            SEL selector,
@@ -25,7 +27,7 @@ typedef void (*CAKGetPlaceholdersOriginalIMP)(id receiver,
 typedef void (*CAKGetActivitiesOriginalIMP)(id receiver,
                                             SEL selector,
                                             NSArray<id> *requests,
-                                            CAKChronoXPCCompletion completion);
+                                            id completion);
 
 static os_log_t CAKLog;
 static dispatch_queue_t CAKCommitQueue;
@@ -41,6 +43,7 @@ static Ivar CAKPlaceholderFileHandleIvar;
 static Ivar CAKActivityFileHandleIvar;
 static BOOL CAKHooksAttached = NO;
 static BOOL CAKActivityHookAttached = NO;
+static BOOL CAKActivityReturnsResults = NO;
 
 static CAKArchiveTransformBlock _Nullable CAKCopyActiveHandler(void) {
     os_unfair_lock_lock(&CAKHandlerLock);
@@ -258,8 +261,17 @@ static void CAKHookedGetPlaceholders(id receiver,
 static void CAKHookedGetActivities(id receiver,
                                    SEL selector,
                                    NSArray<id> *requests,
-                                   CAKChronoXPCCompletion completion) {
+                                   id completion) {
     NSArray<CAKCapturedPromise *> *captures = CAKCaptureRequests(requests, CAKActivityFileHandleIvar, CAKCopyActiveActivityHandler() != nil);
+    if (CAKActivityReturnsResults) {
+        CAKActivityResultsCompletion reply = completion;
+        CAKOrigGetActivities(receiver, selector, requests, ^(NSArray *results, NSError *error) {
+            CAKProcessCapturesAsync(captures, NO, NO, YES, error, ^(id forwardedError) {
+                reply(results, forwardedError);
+            });
+        });
+        return;
+    }
     CAKOrigGetActivities(receiver, selector, requests, ^(id _Nullable error) {
         CAKProcessCapturesAsync(captures, NO, NO, YES, error, completion);
     });
@@ -304,7 +316,12 @@ static void CAKAttachHooksOnce(void) {
 
         SEL activitiesSel = NSSelectorFromString(@"getActivitiesWithRequests:completion:");
         Method activitiesMethod = class_getInstanceMethod(exportedClass, activitiesSel);
-        if (activitiesMethod && CAKActivityFileHandleIvar) {
+        // Activity replies can carry both the result array and an error. Preserve the protocol's block ABI.
+        Protocol *session = objc_getProtocol("WidgetKit.WidgetExtensionSession");
+        const char *encoding = session ? _protocol_getMethodTypeEncoding(session, activitiesSel, YES, YES) : NULL;
+        CAKActivityReturnsResults = encoding && strstr(encoding, "@?<v@?@\"NSArray\"@\"NSError\">");
+        BOOL returnsOnlyError = encoding && strstr(encoding, "@?<v@?@\"NSError\">");
+        if (activitiesMethod && CAKActivityFileHandleIvar && (CAKActivityReturnsResults || returnsOnlyError)) {
             CAKOrigGetActivities = (CAKGetActivitiesOriginalIMP)method_setImplementation(activitiesMethod, (IMP)CAKHookedGetActivities);
         }
 

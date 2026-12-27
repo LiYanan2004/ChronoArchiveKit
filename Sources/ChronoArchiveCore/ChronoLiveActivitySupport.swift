@@ -144,6 +144,7 @@ public struct ChronoExtractedLiveActivityTemplate: Sendable {
     public var auxiliaryJSON: Data
     public var appIntents: [ChronoExtractedAppIntent]
     public var archiveMetadata: ChronoArchiveMetadata
+    package var stateLayouts: [ChronoLiveActivityStateLayout] = []
 
     public var primaryLeftSurface: ChronoLiveActivitySurface {
         archivedFamily == 0 ? .supplementalSmall : .lockScreenBanner
@@ -201,6 +202,9 @@ public enum ChronoLiveActivityTemplateExtractor {
         else {
             return false
         }
+        if root["listItem"] is [String: Any] {
+            return root["activityState"] != nil && root["viewEntryMetadata"] is [[String: Any]]
+        }
         return root["left"] is [String: Any] && (root["startViewIndexForRight"] != nil || root["payloadID"] != nil)
     }
 
@@ -213,22 +217,23 @@ public enum ChronoLiveActivityTemplateExtractor {
               let firstNonWS = auxJSON.first(where: { $0 != 0x20 && $0 != 0x0A && $0 != 0x0D && $0 != 0x09 }),
               firstNonWS == UInt8(ascii: "{"),
               let root = (try? JSONSerialization.jsonObject(with: auxJSON)) as? [String: Any],
-              let left = root["left"] as? [String: Any]
+              let left = (root["left"] ?? root["listItem"]) as? [String: Any]
         else {
             return nil
         }
 
-        let activityID = left["id"] as? String
-        let payloadID = (root["payloadID"] as? String) ?? UUID().uuidString
-        let isAlerting = (root["isAlerting"] as? Bool) ?? false
-        let isChatty = (root["isChatty"] as? Bool) ?? false
+        let activityState = root["activityState"] as? [String: Any] ?? root
+        let activityID = (left["id"] ?? root["id"]) as? String
+        let payloadID = (activityState["payloadID"] as? String) ?? UUID().uuidString
+        let isAlerting = (activityState["isAlerting"] as? Bool) ?? false
+        let isChatty = (activityState["isChatty"] as? Bool) ?? false
         let archivedFamily = (left["archivedFamily"] as? Int) ?? 1
 
         let leftEnv = left["environment"] as? [String: Any]
         let leftPerms = resolvePermutations(environmentDict: leftEnv, defaultDark: false)
 
         let startRight = (root["startViewIndexForRight"] as? Int) ?? leftPerms.count
-        let right = root["right"] as? [String: Any]
+        let right = (root["right"] ?? root["dynamicIsland"]) as? [String: Any]
         let hasDynamicIsland = (right != nil)
         let rightPerms: [ChronoLiveActivityEnvironmentPermutation]
         if let right {
@@ -296,7 +301,7 @@ public enum ChronoLiveActivityTemplateExtractor {
             return nil
         }()
 
-        return ChronoExtractedLiveActivityTemplate(
+        let template = ChronoExtractedLiveActivityTemplate(
             activityID: activityID,
             payloadID: payloadID,
             isAlerting: isAlerting,
@@ -313,6 +318,10 @@ public enum ChronoLiveActivityTemplateExtractor {
             appIntents: ChronoTemplateExtractor.extractAppIntents(from: archiveData),
             archiveMetadata: meta
         )
+        if root["listItem"] != nil {
+            return taggedTemplate(template, entries: root["viewEntryMetadata"] as? [[String: Any]])
+        }
+        return template
     }
 
     /// Resolves the lexicographical cartesian product of `WidgetEnvironment` axes for `left` or `right` Live Activity states.
@@ -623,7 +632,7 @@ public enum ChronoLiveActivityTemplateExtractor {
         return result
     }
 
-    private static func parseBoundsSize(from entryDict: [String: Any]) -> CGSize? {
+    static func parseBoundsSize(from entryDict: [String: Any]) -> CGSize? {
         guard let metrics = entryDict["metrics"] as? [String: Any],
               let bounds = metrics["bounds"] as? [Any],
               bounds.count == 2,
@@ -638,7 +647,7 @@ public enum ChronoLiveActivityTemplateExtractor {
         return CGSize(width: w, height: h)
     }
 
-    private static func parseCornerRadius(from entryDict: [String: Any]) -> Double? {
+    static func parseCornerRadius(from entryDict: [String: Any]) -> Double? {
         guard let metrics = entryDict["metrics"] as? [String: Any],
               let cr = metrics["cornerRadius"]
         else {
